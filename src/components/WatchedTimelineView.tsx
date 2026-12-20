@@ -1,8 +1,6 @@
 import React, { useState, useMemo } from "react";
 import {
-  Calendar,
   CalendarDays,
-  CalendarRange,
   Film,
   Tv,
   Sparkles,
@@ -12,6 +10,7 @@ import {
   ListOrdered,
   ChevronDown,
   ChevronsUpDown,
+  Gamepad2,
 } from "lucide-react";
 import type { WatchlistMovie, TimelinePeriod, AppMode } from "../types";
 import type { TvProgressMap } from "../lib/storage";
@@ -25,6 +24,12 @@ function checkIsAnime(item: WatchlistMovie): boolean {
   const onCrunchyroll = (item.platforms || []).some((p) => p.toLowerCase().includes("crunchy"));
   return (hasAnimation && item.media_type === "tv") || onCrunchyroll;
 }
+
+const FALLBACK_POSTER =
+  "data:image/svg+xml;charset=utf-8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="#e5e5ea"/><circle cx="100" cy="135" r="28" fill="none" stroke="#8e8e93" stroke-width="4"/><polygon points="93,122 117,135 93,148" fill="#8e8e93"/><text x="100" y="195" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="14" font-weight="600" fill="#6e6e73">No Poster</text></svg>`
+  );
 
 interface WatchedTimelineViewProps {
   items: WatchlistMovie[];
@@ -51,21 +56,15 @@ interface TimelineGroup {
   sortTimestamp: number;
 }
 
-// Helper to get ISO date string from item
 function getItemDateString(item: WatchlistMovie): string {
-  if (item.watched_date) {
-    return item.watched_date.split("T")[0];
-  }
-  if (item.created_at) {
-    return item.created_at.split("T")[0];
-  }
+  if (item.watched_date) return item.watched_date.split("T")[0];
+  if (item.created_at) return item.created_at.split("T")[0];
   return "";
 }
 
-// Helper to get start and end of week (Monday to Sunday)
 function getWeekBounds(d: Date): { start: Date; end: Date } {
   const date = new Date(d);
-  const day = date.getDay(); // 0 is Sunday
+  const day = date.getDay();
   const diffToMonday = day === 0 ? -6 : 1 - day;
   const start = new Date(date);
   start.setDate(date.getDate() + diffToMonday);
@@ -82,10 +81,17 @@ function formatDateShort(d: Date): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+function formatWeekRange(start: Date, end: Date): string {
+  if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
+    const month = start.toLocaleDateString("en-US", { month: "short" });
+    return `${month} ${start.getDate()}–${end.getDate()}`;
+  }
+  return `${formatDateShort(start)} – ${formatDateShort(end)}`;
+}
+
 export function WatchedTimelineView({
   items,
   timelinePeriod,
-  onPeriodChange,
   onItemClick,
   onRateClick,
   onDeleteClick,
@@ -94,6 +100,7 @@ export function WatchedTimelineView({
   tvProgressMap,
   appMode = "cinema",
 }: WatchedTimelineViewProps) {
+  const isGaming = appMode === "gaming";
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
@@ -104,7 +111,6 @@ export function WatchedTimelineView({
     }));
   };
 
-  // Calculate overall stats
   const totalItemsCount = items.length;
   const avgOverallRating = useMemo(() => {
     const rated = items.filter((i) => typeof i.rating === "number" && i.rating > 0);
@@ -113,7 +119,6 @@ export function WatchedTimelineView({
     return (sum / rated.length).toFixed(1);
   }, [items]);
 
-  // Group items according to selected period
   const groupedTimeline = useMemo(() => {
     const groupMap: Record<
       string,
@@ -126,14 +131,13 @@ export function WatchedTimelineView({
       const dateStr = getItemDateString(item);
       let key = "undated";
       let label = "Earlier / Undated";
-      let sublabel = undefined;
+      let sublabel: string | undefined;
       let sortTimestamp = 0;
 
       if (dateStr) {
         const [y, m, d] = dateStr.split("-").map(Number);
         if (y && m && d) {
           const itemDate = new Date(y, m - 1, d);
-
           if (timelinePeriod === "year") {
             key = `year-${y}`;
             label = `${y}`;
@@ -144,7 +148,6 @@ export function WatchedTimelineView({
             label = `${monthName} ${y}`;
             sortTimestamp = new Date(y, m - 1, 1).getTime();
           } else {
-            // Week grouping
             const { start, end } = getWeekBounds(itemDate);
             const startStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
             key = `week-${startStr}`;
@@ -152,16 +155,16 @@ export function WatchedTimelineView({
 
             if (start.getTime() === currentWeekBounds.start.getTime()) {
               label = `This Week`;
-              sublabel = `${formatDateShort(start)} – ${formatDateShort(end)}`;
+              sublabel = formatWeekRange(start, end);
             } else {
               const lastWeek = new Date(today);
               lastWeek.setDate(today.getDate() - 7);
               const lastWeekBounds = getWeekBounds(lastWeek);
               if (start.getTime() === lastWeekBounds.start.getTime()) {
                 label = `Last Week`;
-                sublabel = `${formatDateShort(start)} – ${formatDateShort(end)}`;
+                sublabel = formatWeekRange(start, end);
               } else {
-                label = `${formatDateShort(start)} – ${formatDateShort(end)}`;
+                label = formatWeekRange(start, end);
                 sublabel = `${start.getFullYear()}`;
               }
             }
@@ -170,24 +173,16 @@ export function WatchedTimelineView({
       }
 
       if (!groupMap[key]) {
-        groupMap[key] = {
-          label,
-          sublabel,
-          items: [],
-          sortTimestamp,
-        };
+        groupMap[key] = { label, sublabel, items: [], sortTimestamp };
       }
       groupMap[key].items.push(item);
     });
 
-    // Convert to array and calculate stats for each group
     const groups: TimelineGroup[] = Object.entries(groupMap).map(([key, group]) => {
       const sortedGroupItems = [...group.items].sort((a, b) => {
         const dateA = getItemDateString(a);
         const dateB = getItemDateString(b);
-        return sortOrder === "desc"
-          ? dateB.localeCompare(dateA)
-          : dateA.localeCompare(dateB);
+        return sortOrder === "desc" ? dateB.localeCompare(dateA) : dateA.localeCompare(dateB);
       });
 
       const rated = sortedGroupItems.filter((i) => typeof i.rating === "number" && i.rating > 0);
@@ -214,9 +209,7 @@ export function WatchedTimelineView({
     groups.sort((a, b) => {
       if (a.key === "undated") return 1;
       if (b.key === "undated") return -1;
-      return sortOrder === "desc"
-        ? b.sortTimestamp - a.sortTimestamp
-        : a.sortTimestamp - b.sortTimestamp;
+      return sortOrder === "desc" ? b.sortTimestamp - a.sortTimestamp : a.sortTimestamp - b.sortTimestamp;
     });
 
     return groups;
@@ -240,14 +233,23 @@ export function WatchedTimelineView({
   if (items.length === 0) {
     return (
       <div className="py-12 flex flex-col items-center justify-center text-center px-4">
-        <div className="w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center mb-3 text-amber-500/70">
+        <div
+          className="w-12 h-12 rounded-2xl border flex items-center justify-center mb-3"
+          style={{
+            backgroundColor: "var(--surface)",
+            borderColor: "var(--border)",
+            color: "var(--brand-text)",
+          }}
+        >
           <CalendarDays className="w-6 h-6" />
         </div>
-        <h3 className="text-sm font-semibold text-zinc-300 mb-1">
-          No titles in timeline
+        <h3 className="text-sm font-semibold mb-1" style={{ color: "var(--text)" }}>
+          {isGaming ? "No games in timeline" : "No titles in timeline"}
         </h3>
-        <p className="text-xs text-zinc-500 max-w-xs">
-          Mark movies and series as watched with their date to see your chronological watch history.
+        <p className="text-xs max-w-xs" style={{ color: "var(--text-3)" }}>
+          {isGaming
+            ? "Mark games as played with their date to see your chronological play history."
+            : "Mark movies and series as watched with their date to see your chronological watch history."}
         </p>
       </div>
     );
@@ -255,22 +257,32 @@ export function WatchedTimelineView({
 
   return (
     <div id="watched-timeline-container" className="w-full space-y-5 pb-36 sm:pb-24 animate-in fade-in duration-200">
-      {/* Streamlined Timeline Controls Row */}
-      <div className="flex items-center justify-between gap-1.5 sm:gap-2 py-0.5 w-full flex-wrap sm:flex-nowrap">
-        {/* Left: Grouping Period indicator */}
-        <div className="flex items-center gap-1.5 text-xs text-zinc-400 font-medium">
-          <span className="text-zinc-500">Grouped by:</span>
-          <span className="capitalize font-semibold text-zinc-200 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-lg">
+      {/* Controls Row */}
+      <div className="flex items-center justify-between gap-2 py-0.5 w-full flex-wrap sm:flex-nowrap">
+        <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--text-3)" }}>
+          <span>By</span>
+          <span
+            className="inline-flex items-center h-[28px] capitalize font-semibold px-3 rounded-full"
+            style={{
+              backgroundColor: "var(--surface2)",
+              color: "var(--text)",
+            }}
+          >
             {timelinePeriod}
           </span>
         </div>
 
-        {/* Right: Expand/Collapse All + Sort Button & Summary stats */}
-        <div className="flex items-center gap-1 sm:gap-1.5 ml-auto shrink-0">
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
           {avgOverallRating && (
-            <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-lg">
-              <Star className="w-3 h-3 fill-amber-400" />
-              {avgOverallRating} avg ({totalItemsCount})
+            <span
+              className="hidden md:inline-flex items-center gap-1 h-[30px] text-[11px] font-semibold px-3 rounded-full tabular-nums"
+              style={{
+                backgroundColor: "var(--brand-soft)",
+                color: "var(--brand-text)",
+              }}
+            >
+              <Star className="w-3 h-3" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+              <span>{avgOverallRating} · {totalItemsCount}</span>
             </span>
           )}
 
@@ -279,10 +291,13 @@ export function WatchedTimelineView({
               type="button"
               id="timeline-collapse-all-toggle"
               onClick={toggleAllGroups}
-              className="flex items-center gap-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-1.5 sm:px-2.5 py-1 rounded-xl text-[11px] sm:text-xs font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
-              title={isAllCollapsed ? "Expand all timeline groups" : "Collapse all timeline groups"}
+              className="inline-flex items-center gap-1.5 h-[32px] px-3 rounded-full text-[11px] sm:text-xs font-medium transition-all active:scale-95 cursor-pointer"
+              style={{
+                backgroundColor: "var(--surface2)",
+                color: "var(--text)",
+              }}
             >
-              <ChevronsUpDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
+              <ChevronsUpDown className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--brand-text)" }} />
               <span>{isAllCollapsed ? "Expand" : "Collapse"}</span>
             </button>
           )}
@@ -291,78 +306,109 @@ export function WatchedTimelineView({
             type="button"
             id="timeline-sort-order-toggle"
             onClick={() => setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"))}
-            className="flex items-center gap-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-1.5 sm:px-2.5 py-1 rounded-xl text-[11px] sm:text-xs font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
-            title={`Sort order: ${sortOrder === "desc" ? "Newest First" : "Oldest First"}`}
+            className="inline-flex items-center gap-1.5 h-[32px] px-3 rounded-full text-[11px] sm:text-xs font-medium transition-all active:scale-95 cursor-pointer"
+            style={{
+              backgroundColor: "var(--surface2)",
+              color: "var(--text)",
+            }}
           >
-            <ArrowUpDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
+            <ArrowUpDown className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--brand-text)" }} />
             <span>{sortOrder === "desc" ? "Newest" : "Oldest"}</span>
           </button>
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* 1. DESKTOP VIEW: The Classic Spine Timeline Layout (Screen >= sm)         */}
-      {/* ========================================================================= */}
-      <div className="hidden sm:block relative pl-8 space-y-7 before:absolute before:left-[11px] before:top-3 before:bottom-3 before:w-[2px] before:bg-zinc-800/90">
+      {/* Desktop Spine Timeline */}
+      <div className="hidden sm:block relative pl-8 space-y-7 before:absolute before:left-[11px] before:top-3 before:bottom-3 before:w-[2px] before:bg-[var(--border2)]">
         {groupedTimeline.map((group) => {
           const isCollapsed = !!collapsedGroups[group.key];
-
           return (
             <div key={`desktop-${group.key}`} className="relative space-y-3">
-              {/* Spine Node & Milestone Header (Clickable / Collapsible) */}
               <div
                 onClick={() => toggleGroupCollapse(group.key)}
-                className="relative flex items-center justify-between gap-3 pt-1 pb-1 pr-2 rounded-xl hover:bg-zinc-900/60 cursor-pointer select-none transition-colors group/header"
-                title={isCollapsed ? "Click to expand" : "Click to collapse"}
+                className="relative flex items-center justify-between gap-3 py-1.5 pr-1 rounded-2xl cursor-pointer select-none transition-colors group/header"
               >
-                {/* Node indicator on spine - perfectly centered at X=12px */}
-                <div className="absolute -left-8 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-zinc-950 border-2 border-amber-500 flex items-center justify-center shrink-0 shadow-md shadow-amber-500/20 group-hover/header:border-amber-400 transition-colors">
+                <div
+                  className={`absolute -left-8 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${
+                    isCollapsed ? "" : "ring-4 ring-[var(--brand-soft)]"
+                  }`}
+                  style={{
+                    backgroundColor: "var(--surface)",
+                    borderColor: isCollapsed ? "var(--surface3)" : "var(--brand)",
+                    boxShadow: "var(--shadow-xs)",
+                  }}
+                >
                   <div
-                    className={`w-2 h-2 rounded-full transition-colors ${
-                      isCollapsed ? "bg-zinc-600" : "bg-amber-400"
-                    }`}
+                    className="w-2 h-2 rounded-full transition-colors"
+                    style={{ backgroundColor: isCollapsed ? "var(--surface3)" : "var(--brand)" }}
                   />
                 </div>
 
-                {/* Milestone Title & Counts */}
-                <div className="flex items-center gap-2 flex-wrap min-w-0">
-                  <h3 className="text-sm font-bold text-zinc-100 group-hover/header:text-amber-400 transition-colors tracking-tight">
-                    {group.label}
-                  </h3>
-                  {group.sublabel && (
-                    <span className="text-xs text-zinc-400 font-normal">
-                      ({group.sublabel})
-                    </span>
-                  )}
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-zinc-800/80 text-zinc-400 border border-zinc-700/40">
+                <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                  <div className="flex items-baseline gap-2.5 min-w-0">
+                    <h3 className="text-[15px] font-bold tracking-tight" style={{ color: "var(--text)" }}>
+                      {group.label}
+                    </h3>
+                    {group.sublabel && (
+                      <span
+                        className="inline-flex items-center gap-1 h-[22px] px-2.5 rounded-full text-[11px] font-medium tabular-nums ring-1 ring-inset ring-black/[0.05] dark:ring-white/[0.08]"
+                        style={{
+                          backgroundColor: "var(--surface2)",
+                          color: "var(--text-2)",
+                        }}
+                      >
+                        <CalendarDays className="w-3 h-3 shrink-0" style={{ color: "var(--brand-text)" }} />
+                        <span>{group.sublabel}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <span
+                    className="inline-flex items-center h-[22px] text-[10.5px] font-semibold px-2.5 rounded-full tabular-nums"
+                    style={{
+                      backgroundColor: "var(--surface2)",
+                      color: "var(--text-2)",
+                    }}
+                  >
                     {group.items.length} {group.items.length === 1 ? "title" : "titles"}
                   </span>
                   {group.avgRating !== null && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/25 flex items-center gap-1">
-                      <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                      {group.avgRating}★
+                    <span
+                      className="inline-flex items-center gap-1 h-[22px] text-[10.5px] font-semibold px-2.5 rounded-full tabular-nums ring-1 ring-inset ring-[var(--brand-border)]"
+                      style={{
+                        backgroundColor: "var(--brand-soft)",
+                        color: "var(--brand-text)",
+                      }}
+                    >
+                      <Star className="w-2.5 h-2.5" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+                      {group.avgRating}
                     </span>
                   )}
                 </div>
 
-                {/* Chevron icon indicator */}
-                <div className="flex items-center gap-1.5 text-zinc-500 group-hover/header:text-amber-400 text-xs shrink-0">
+                <div className="flex items-center gap-1.5 text-xs shrink-0" style={{ color: "var(--text-3)" }}>
                   {isCollapsed && (
-                    <span className="text-[10px] font-semibold text-zinc-400 bg-zinc-800/80 border border-zinc-700/50 px-2 py-0.5 rounded-md">
-                      Collapsed
+                    <span
+                      className="inline-flex items-center h-[22px] text-[10.5px] font-medium px-2.5 rounded-full"
+                      style={{ backgroundColor: "var(--surface2)" }}
+                    >
+                      Hidden
                     </span>
                   )}
-                  <div className="p-1 rounded-lg bg-zinc-900 border border-zinc-800 group-hover/header:border-zinc-700 transition-colors">
+                  <div
+                    className="w-7 h-7 rounded-full flex items-center justify-center transition-colors group-hover/header:brightness-110"
+                    style={{ backgroundColor: "var(--surface2)" }}
+                  >
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                        isCollapsed ? "-rotate-90 text-zinc-500" : "rotate-0 text-amber-400"
+                        isCollapsed ? "-rotate-90" : "rotate-0"
                       }`}
+                      style={{ color: isCollapsed ? "var(--text-3)" : "var(--brand-text)" }}
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Group Items: Grid or Cards for Desktop (Hidden if collapsed) */}
               {!isCollapsed && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 animate-in fade-in duration-150">
                   {group.items.map((item) => {
@@ -379,28 +425,29 @@ export function WatchedTimelineView({
                         key={`desktop-item-${item.id}`}
                         id={`timeline-card-desktop-${item.id}`}
                         onClick={() => onItemClick(item)}
-                        className="group bg-zinc-900/90 hover:bg-zinc-900 border border-zinc-800/80 hover:border-amber-500/35 rounded-2xl p-3.5 flex gap-3.5 transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer relative"
+                        className="group apple-card-interactive rounded-2xl p-3.5 flex gap-3.5 cursor-pointer relative"
                       >
-                        {/* Desktop Poster */}
-                        <div className="relative w-16 aspect-[2/3] shrink-0 rounded-xl overflow-hidden bg-zinc-800 border border-zinc-800/80 shadow-xs">
+                        <div
+                          className="relative w-16 aspect-[2/3] shrink-0 rounded-xl overflow-hidden border"
+                          style={{
+                            backgroundColor: "var(--surface2)",
+                            borderColor: "var(--hairline)",
+                          }}
+                        >
                           <img
-                            src={
-                              poster ||
-                              "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=200&auto=format&fit=crop&q=60"
-                            }
+                            src={poster || FALLBACK_POSTER}
                             alt={item.title}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                             referrerPolicy="no-referrer"
                           />
                         </div>
 
-                        {/* Content Column */}
                         <div className="flex-1 min-w-0 flex flex-col justify-between">
                           <div>
-                            {/* Row 1: Title & Rating Button */}
                             <div className="flex items-start justify-between gap-2">
                               <h4
-                                className="text-sm font-bold text-zinc-100 group-hover:text-amber-400 transition-colors line-clamp-1 leading-snug"
+                                className="text-sm font-bold line-clamp-1 leading-snug"
+                                style={{ color: "var(--text)" }}
                                 title={item.title}
                               >
                                 {item.title}
@@ -412,41 +459,61 @@ export function WatchedTimelineView({
                                   e.stopPropagation();
                                   onRateClick(item, item.rating || 5);
                                 }}
-                                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500/15 to-yellow-500/10 hover:from-amber-500/25 hover:to-yellow-500/20 text-amber-200 border border-amber-500/30 text-xs font-bold transition-all cursor-pointer shrink-0 shadow-2xs"
+                                className="inline-flex items-center gap-1 h-[24px] px-2.5 rounded-full text-[11px] font-semibold transition-all active:scale-95 cursor-pointer shrink-0 tabular-nums"
+                                style={{
+                                  backgroundColor: "var(--brand-soft)",
+                                  color: "var(--brand-text)",
+                                }}
                                 title="Click to edit rating"
                               >
-                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                                <span>{item.rating ? `${item.rating}★` : "Rate"}</span>
+                                <Star className="w-3 h-3" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+                                <span>{item.rating ? item.rating : "Rate"}</span>
                               </button>
                             </div>
 
-                            {/* Row 2: Metadata (Media Type, Year, OTT Platforms) */}
-                            <div className="flex items-center gap-1.5 mt-1 flex-wrap text-xs text-zinc-400">
-                              {isAnime ? (
-                                <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-purple-500/15 to-pink-500/10 text-purple-200 border border-purple-400/30 font-semibold text-[10px] shadow-2xs">
-                                  <Sparkles className="w-2.5 h-2.5 text-purple-300" />
+                            <div className="flex items-center gap-1.5 mt-1.5 flex-wrap text-xs" style={{ color: "var(--text-3)" }}>
+                              {isGaming || item.media_type === "game" ? (
+                                <span
+                                  className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full font-medium text-[10px] leading-none"
+                                  style={{
+                                    backgroundColor: "var(--brand-soft)",
+                                    color: "var(--brand-text)",
+                                  }}
+                                >
+                                  <Gamepad2 className="w-2.5 h-2.5" />
+                                  <span>Game</span>
+                                </span>
+                              ) : isAnime ? (
+                                <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-purple-500/[0.10] dark:bg-purple-400/[0.13] text-purple-700 dark:text-purple-300 font-medium text-[10px] leading-none">
+                                  <Sparkles className="w-2.5 h-2.5" />
                                   <span>Anime</span>
                                 </span>
                               ) : isTv ? (
-                                <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-blue-500/15 to-indigo-500/10 text-blue-200 border border-blue-400/30 font-semibold text-[10px] shadow-2xs">
-                                  <Tv className="w-2.5 h-2.5 text-blue-300" />
+                                <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-sky-500/[0.10] dark:bg-sky-400/[0.13] text-sky-700 dark:text-sky-300 font-medium text-[10px] leading-none">
+                                  <Tv className="w-2.5 h-2.5" />
                                   <span>Series</span>
                                 </span>
                               ) : (
-                                <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-zinc-800/80 to-zinc-850/80 text-zinc-200 border border-zinc-700/60 font-semibold text-[10px] shadow-2xs">
-                                  <Film className="w-2.5 h-2.5 text-zinc-400" />
+                                <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-amber-500/[0.14] dark:bg-amber-400/[0.20] ring-1 ring-inset ring-amber-600/22 dark:ring-amber-400/28 text-amber-800 dark:text-amber-200 font-semibold text-[10px] leading-none">
+                                  <Film className="w-2.5 h-2.5" />
                                   <span>Movie</span>
                                 </span>
                               )}
 
-                              {item.release_year && (
-                                <span className="text-zinc-400 font-medium">{item.release_year}</span>
+                              {(isGaming || item.media_type === "game") && item.play_status === "dropped" && (
+                                <span className="inline-flex items-center h-[20px] px-2 rounded-full bg-rose-500/[0.10] dark:bg-rose-400/[0.13] text-rose-700 dark:text-rose-300 font-medium text-[10px] leading-none">
+                                  Dropped
+                                </span>
                               )}
 
-                              {item.genres && item.genres.length > 0 && (
-                                <span className="text-zinc-500 text-[11px] truncate max-w-[160px]">
-                                  {item.genres.slice(0, 2).join(" • ")}
+                              {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
+                                <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--text-2)" }}>
+                                  {item.hours_played}h
                                 </span>
+                              )}
+
+                              {item.release_year && (
+                                <span className="font-medium tabular-nums text-[11px]">{item.release_year}</span>
                               )}
 
                               {(() => {
@@ -461,7 +528,6 @@ export function WatchedTimelineView({
                             </div>
                           </div>
 
-                          {/* Row 3: Watched Date + TV episodes + Quick Actions */}
                           <div
                             className="pt-1.5 mt-2 flex items-center justify-between gap-2"
                             onClick={(e) => e.stopPropagation()}
@@ -478,28 +544,34 @@ export function WatchedTimelineView({
                                 <button
                                   type="button"
                                   onClick={() => onOpenTvDrawer(item)}
-                                  className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-semibold transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full text-[11px] font-medium transition-all active:scale-95 cursor-pointer"
+                                  style={{
+                                    backgroundColor: "var(--surface2)",
+                                    color: "var(--text)",
+                                  }}
                                 >
-                                  <ListOrdered className="w-3.5 h-3.5 text-amber-400" />
-                                  <span>
+                                  <ListOrdered className="w-3 h-3" style={{ color: "var(--brand-text)" }} />
+                                  <span className="tabular-nums">
                                     {watchedEpCount > 0
                                       ? `${watchedEpCount}${totalEpCount ? `/${totalEpCount}` : ""} Ep`
-                                      : "Episodes"}
+                                      : "Ep"}
                                   </span>
                                 </button>
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1.5 ml-auto">
-                              <button
-                                type="button"
-                                onClick={() => onDeleteClick(item.id)}
-                                className="p-1.5 rounded-lg bg-zinc-950/70 hover:bg-red-950/80 text-zinc-500 hover:text-red-400 border border-zinc-800/80 hover:border-red-500/40 transition-colors cursor-pointer"
-                                title="Delete"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteClick(item.id)}
+                              className="w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-rose-500/12 hover:text-rose-500"
+                              style={{
+                                backgroundColor: "var(--surface2)",
+                                color: "var(--text-3)",
+                              }}
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -512,55 +584,75 @@ export function WatchedTimelineView({
         })}
       </div>
 
-      {/* ========================================================================= */}
-      {/* 2. MOBILE VIEW: Dedicated, Sleek Phone-Optimized Timeline (Screen < sm)   */}
-      {/* ========================================================================= */}
-      <div className="block sm:hidden space-y-6">
+      {/* Mobile Feed Timeline */}
+      <div className="block sm:hidden space-y-5">
         {groupedTimeline.map((group) => {
           const isCollapsed = !!collapsedGroups[group.key];
 
           return (
             <div key={`mobile-${group.key}`} className="space-y-2.5">
-              {/* Mobile Milestone Capsule (Clickable / Collapsible) */}
               <div
                 onClick={() => toggleGroupCollapse(group.key)}
-                className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-900 active:scale-[0.99] border border-zinc-800/90 shadow-2xs cursor-pointer select-none transition-all"
+                className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl apple-card active:scale-[0.99] cursor-pointer select-none transition-all"
               >
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <div
-                    className={`w-2 h-2 rounded-full shrink-0 shadow-xs ${
-                      isCollapsed ? "bg-zinc-600" : "bg-amber-400 shadow-amber-400/50"
-                    }`}
-                  />
-                  <span className="text-xs font-bold text-zinc-100 truncate">
-                    {group.label}
-                  </span>
-                  {group.sublabel && (
-                    <span className="text-[10px] text-zinc-400 truncate">
-                      ({group.sublabel})
+                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors"
+                    style={{
+                      backgroundColor: isCollapsed ? "var(--surface2)" : "var(--brand-soft)",
+                      color: isCollapsed ? "var(--text-3)" : "var(--brand-text)",
+                    }}
+                  >
+                    <CalendarDays className="w-4 h-4" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-[13px] font-bold tracking-tight leading-tight truncate" style={{ color: "var(--text)" }}>
+                      {group.label}
                     </span>
-                  )}
+                    {group.sublabel && (
+                      <span
+                        className="text-[11px] font-medium leading-tight mt-0.5 tabular-nums whitespace-nowrap"
+                        style={{ color: "var(--text-3)" }}
+                      >
+                        {group.sublabel}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-400">
-                    {group.items.length} {group.items.length === 1 ? "item" : "items"}
+                  <span
+                    className="inline-flex items-center h-[22px] text-[10.5px] font-semibold px-2.5 rounded-full tabular-nums"
+                    style={{ backgroundColor: "var(--surface2)", color: "var(--text-2)" }}
+                  >
+                    {group.items.length}
                   </span>
                   {group.avgRating !== null && (
-                    <span className="text-[10px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-md flex items-center gap-0.5">
-                      <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                      {group.avgRating}★
+                    <span
+                      className="inline-flex items-center gap-0.5 h-[22px] text-[10.5px] font-semibold px-2.5 rounded-full tabular-nums ring-1 ring-inset ring-[var(--brand-border)]"
+                      style={{
+                        backgroundColor: "var(--brand-soft)",
+                        color: "var(--brand-text)",
+                      }}
+                    >
+                      <Star className="w-2.5 h-2.5" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+                      {group.avgRating}
                     </span>
                   )}
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 ${
-                      isCollapsed ? "-rotate-90" : "rotate-0"
-                    }`}
-                  />
+                  <div
+                    className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: "var(--surface2)" }}
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                        isCollapsed ? "-rotate-90" : "rotate-0"
+                      }`}
+                      style={{ color: isCollapsed ? "var(--text-3)" : "var(--brand-text)" }}
+                    />
+                  </div>
                 </div>
               </div>
 
-              {/* Mobile Feed Cards (Hidden if collapsed) */}
               {!isCollapsed && (
                 <div className="space-y-2 animate-in fade-in duration-150">
                   {group.items.map((item) => {
@@ -578,27 +670,28 @@ export function WatchedTimelineView({
                         key={`mobile-item-${item.id}`}
                         id={`timeline-card-mobile-${item.id}`}
                         onClick={() => onItemClick(item)}
-                        className="group bg-zinc-900/90 hover:bg-zinc-900 border border-zinc-800/80 hover:border-amber-500/35 rounded-xl p-2.5 flex items-center gap-2.5 transition-all duration-150 shadow-2xs hover:shadow-md cursor-pointer relative"
+                        className="group apple-card-interactive rounded-2xl p-2.5 flex items-center gap-2.5 cursor-pointer relative"
                       >
-                        {/* Mobile Thumbnail */}
-                        <div className="w-13 aspect-[2/3] rounded-lg overflow-hidden bg-zinc-800 shrink-0 shadow-xs border border-zinc-800/80 relative">
+                        <div
+                          className="w-13 aspect-[2/3] rounded-xl overflow-hidden shrink-0 border relative"
+                          style={{
+                            backgroundColor: "var(--surface2)",
+                            borderColor: "var(--hairline)",
+                          }}
+                        >
                           <img
-                            src={
-                              poster ||
-                              "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=200&auto=format&fit=crop&q=60"
-                            }
+                            src={poster || FALLBACK_POSTER}
                             alt={item.title}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                            className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                           />
                         </div>
 
-                        {/* Mobile Content Column */}
                         <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch py-0.5 gap-1.5">
-                          {/* Row 1: Title & Rating Button */}
                           <div className="flex items-start justify-between gap-1.5">
                             <h4
-                              className="font-semibold text-xs text-zinc-100 truncate group-hover:text-amber-400 transition-colors leading-tight"
+                              className="font-semibold text-xs truncate leading-tight"
+                              style={{ color: "var(--text)" }}
                               title={item.title}
                             >
                               {item.title}
@@ -610,42 +703,59 @@ export function WatchedTimelineView({
                                 e.stopPropagation();
                                 onRateClick(item, item.rating || 5);
                               }}
-                              className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gradient-to-r from-amber-500/15 to-yellow-500/10 hover:from-amber-500/25 hover:to-yellow-500/20 text-amber-200 border border-amber-500/30 text-[11px] font-bold transition-all cursor-pointer shrink-0 -mt-0.5 shadow-2xs"
-                              title="Click to edit rating"
+                              className="inline-flex items-center gap-1 h-[22px] px-2 rounded-full text-[11px] font-semibold cursor-pointer shrink-0 tabular-nums active:scale-95 transition-all"
+                              style={{
+                                backgroundColor: "var(--brand-soft)",
+                                color: "var(--brand-text)",
+                              }}
                             >
-                              <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                              <span>{item.rating ? `${item.rating}★` : "Rate"}</span>
+                              <Star className="w-2.5 h-2.5" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+                              <span>{item.rating ? item.rating : "Rate"}</span>
                             </button>
                           </div>
 
-                          {/* Row 2: Metadata (Media Type, Year, OTT Badge, Episode tracker) */}
                           <div className="flex items-center gap-1.5 text-xs flex-wrap">
-                            {isAnime ? (
-                              <span className="text-[9px] font-semibold px-2 py-0.5 rounded-md bg-gradient-to-r from-purple-500/15 to-pink-500/10 text-purple-200 border border-purple-400/30 shrink-0 flex items-center gap-0.5 shadow-2xs">
-                                <Sparkles className="w-2.5 h-2.5 text-purple-300" />
+                            {isGaming || item.media_type === "game" ? (
+                              <span
+                                className="inline-flex items-center gap-1 h-[18px] text-[9.5px] font-medium px-2 rounded-full shrink-0 leading-none"
+                                style={{
+                                  backgroundColor: "var(--brand-soft)",
+                                  color: "var(--brand-text)",
+                                }}
+                              >
+                                <Gamepad2 className="w-2.5 h-2.5" />
+                                <span>Game</span>
+                              </span>
+                            ) : isAnime ? (
+                              <span className="inline-flex items-center gap-1 h-[18px] text-[9.5px] font-medium px-2 rounded-full bg-purple-500/[0.10] dark:bg-purple-400/[0.13] text-purple-700 dark:text-purple-300 shrink-0 leading-none">
+                                <Sparkles className="w-2.5 h-2.5" />
                                 <span>Anime</span>
                               </span>
                             ) : isTv ? (
-                              <span className="text-[9px] font-semibold px-2 py-0.5 rounded-md bg-gradient-to-r from-blue-500/15 to-indigo-500/10 text-blue-200 border border-blue-400/30 shrink-0 flex items-center gap-0.5 shadow-2xs">
-                                <Tv className="w-2.5 h-2.5 text-blue-300" />
+                              <span className="inline-flex items-center gap-1 h-[18px] text-[9.5px] font-medium px-2 rounded-full bg-sky-500/[0.10] dark:bg-sky-400/[0.13] text-sky-700 dark:text-sky-300 shrink-0 leading-none">
+                                <Tv className="w-2.5 h-2.5" />
                                 <span>Series</span>
                               </span>
                             ) : (
-                              <span className="text-[9px] font-semibold px-2 py-0.5 rounded-md bg-gradient-to-r from-zinc-800/80 to-zinc-850/80 text-zinc-200 border border-zinc-700/60 shrink-0 flex items-center gap-0.5 shadow-2xs">
-                                <Film className="w-2.5 h-2.5 text-zinc-400" />
+                              <span className="inline-flex items-center gap-1 h-[19px] text-[9.5px] font-semibold px-2 rounded-full bg-amber-500/[0.14] dark:bg-amber-400/[0.20] ring-1 ring-inset ring-amber-600/22 dark:ring-amber-400/28 text-amber-800 dark:text-amber-200 shrink-0 leading-none">
+                                <Film className="w-2.5 h-2.5" />
                                 <span>Movie</span>
                               </span>
                             )}
 
                             {item.release_year && (
-                              <span className="text-[11px] text-zinc-400 font-medium">
+                              <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--text-3)" }}>
                                 {item.release_year}
                               </span>
                             )}
 
-                            {firstOtt && (
-                              <OttBadge platform={firstOtt} size="xs" />
+                            {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
+                              <span className="text-[10.5px] font-medium tabular-nums" style={{ color: "var(--text-2)" }}>
+                                {item.hours_played}h
+                              </span>
                             )}
+
+                            {firstOtt && <OttBadge platform={firstOtt} size="xs" />}
 
                             {isTv && (
                               <button
@@ -654,18 +764,20 @@ export function WatchedTimelineView({
                                   e.stopPropagation();
                                   onOpenTvDrawer(item);
                                 }}
-                                className="text-[10px] text-zinc-300 hover:text-amber-300 bg-zinc-800/80 px-1.5 py-0.2 rounded border border-zinc-700/60 font-medium transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
-                                title="Track episodes"
+                                className="inline-flex items-center gap-1 h-[18px] text-[9.5px] px-2 rounded-full font-medium shrink-0 cursor-pointer tabular-nums leading-none"
+                                style={{
+                                  backgroundColor: "var(--surface2)",
+                                  color: "var(--text)",
+                                }}
                               >
-                                <Tv className="w-2.5 h-2.5 text-amber-400" />
-                                <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""} Ep</span>
+                                <Tv className="w-2.5 h-2.5" style={{ color: "var(--brand-text)" }} />
+                                <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""}</span>
                               </button>
                             )}
                           </div>
 
-                          {/* Row 3: Watched Date + Quick Actions */}
                           <div
-                            className="flex items-center justify-between gap-1.5 pt-1.5 mt-1"
+                            className="flex items-center justify-between gap-1.5 pt-1"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <DatePickerPopover
@@ -675,17 +787,18 @@ export function WatchedTimelineView({
                               appMode={appMode}
                             />
 
-                            {/* Quick Action Icons */}
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => onDeleteClick(item.id)}
-                                className="p-1 rounded-lg bg-zinc-950/80 hover:bg-red-950/80 text-zinc-500 hover:text-red-400 border border-zinc-800/80 hover:border-red-500/40 transition-colors cursor-pointer"
-                                title="Delete"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteClick(item.id)}
+                              className="w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-rose-500/12 hover:text-rose-500"
+                              style={{
+                                backgroundColor: "var(--surface2)",
+                                color: "var(--text-3)",
+                              }}
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       </div>

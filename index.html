@@ -1,12 +1,33 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/assets/favicon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/assets/icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Bucklist - Personal Watchlist</title>
+    <meta name="description" content="Personal movie and TV series watchlist and episode tracker with TMDB integration" />
+    <meta property="og:title" content="Bucklist" />
+    <meta property="og:description" content="Personal movie and TV series watchlist and episode tracker with TMDB integration" />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('bucklist_theme_preference_v1') || 'system';
+          var eff = pref === 'system'
+            ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+            : pref;
+          var root = document.documentElement;
+          root.setAttribute('data-theme', eff);
+          root.setAttribute('data-color-scheme', eff);
+          root.style.colorScheme = eff;
+          if (eff === 'dark') { root.classList.add('dark'); root.classList.remove('light'); }
+          else { root.classList.add('light'); root.classList.remove('dark'); }
+          var mode = localStorage.getItem('bucklist_active_app_mode_v1');
+          root.setAttribute('data-app-mode', mode === 'gaming' ? 'gaming' : 'cinema');
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-zinc-950 text-zinc-100 antialiased min-h-screen">
+  <body class="antialiased min-h-screen">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

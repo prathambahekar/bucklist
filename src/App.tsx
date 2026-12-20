@@ -30,11 +30,18 @@ import {
   CheckSquare,
   Layers,
   FolderPlus,
-  Users,
   Flame,
   ArrowUpDown,
   Gamepad2,
+  ExternalLink,
 } from "lucide-react";
+import {
+  getStoredTheme,
+  saveStoredTheme,
+  applyTheme,
+  applyAppMode,
+  type AppTheme,
+} from "./lib/theme";
 import {
   getLocalWatchlist,
   saveLocalWatchlist,
@@ -58,8 +65,6 @@ import {
   saveLocalWatchedCategory,
   WatchedCategory,
   TvProgressMap,
-  getLocalBlendEnabled,
-  saveLocalBlendEnabled,
 } from "./lib/storage";
 import {
   searchMovies,
@@ -69,11 +74,11 @@ import {
   detectMediaType,
   normalizePlatformsList,
 } from "./lib/api";
-import { fetchGameDetails } from "./lib/rawgApi";
+import { fetchGameDetails, cleanGamePlatformsList } from "./lib/rawgApi";
 import { EpisodeDrawer } from "./components/EpisodeDrawer";
 import { StarRating } from "./components/StarRating";
 import { OttBadge, getPlatformAccentTheme } from "./components/OttBadge";
-import { DatePickerPopover } from "./components/DatePickerPopover";
+import { DatePickerPopover, formatHumanDate } from "./components/DatePickerPopover";
 import { WatchVenuePopover, WatchVenueType } from "./components/WatchVenuePopover";
 import { SettingsView } from "./components/SettingsView";
 import { WatchedTimelineView } from "./components/WatchedTimelineView";
@@ -82,7 +87,6 @@ import { UniversalSearchDrawer } from "./components/UniversalSearchDrawer";
 import { SetPriorityModal } from "./components/SetPriorityModal";
 import { SwipeableMovieCard } from "./components/SwipeableMovieCard";
 import { BatchManagementBar } from "./components/BatchManagementBar";
-import { BlendView } from "./components/BlendView";
 import { PriorityBadge } from "./components/PriorityBadge";
 import { FilterDrawer } from "./components/FilterDrawer";
 import {
@@ -92,6 +96,7 @@ import {
   type TabType,
   type PriorityLevel,
   type AppMode,
+  type GamePlayStatus,
   PRIORITY_CONFIGS,
   PRIORITY_ORDER,
   getPriorityConfig,
@@ -109,10 +114,32 @@ function getLocalTodayString(): string {
 
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>(() => getLocalAppMode());
+  const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
   const [tab, setTab] = useState<TabType>("towatch");
   const [movies, setMovies] = useState<WatchlistMovie[]>([]);
   const [watched, setWatched] = useState<WatchlistMovie[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== "system" || typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => {
+      applyTheme("system");
+    };
+    mq.addEventListener?.("change", listener);
+    return () => mq.removeEventListener?.("change", listener);
+  }, [theme]);
+
+  useEffect(() => {
+    applyAppMode(appMode);
+  }, [appMode]);
+
+  const handleSetTheme = useCallback((next: AppTheme) => {
+    setTheme(next);
+    saveStoredTheme(next);
+    applyTheme(next);
+  }, []);
   const [knownTvTmdbIds, setKnownTvTmdbIds] = useState<Set<number>>(() => new Set());
 
   // TV Episode Drawer State & Progress Tracking
@@ -135,6 +162,8 @@ export default function App() {
   );
   const [userWatchedVenue, setUserWatchedVenue] = useState<WatchVenueType>("ott");
   const [userWatchedPlatform, setUserWatchedPlatform] = useState<string>("");
+  const [userHoursPlayed, setUserHoursPlayed] = useState<string>("");
+  const [userPlayStatus, setUserPlayStatus] = useState<GamePlayStatus>("beaten");
   const [detailMovie, setDetailMovie] = useState<WatchlistMovie | SearchResult | null>(null);
   const [genreModalOpen, setGenreModalOpen] = useState(false);
   const [detailExtraLoading, setDetailExtraLoading] = useState(false);
@@ -144,6 +173,7 @@ export default function App() {
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
   const [selectedPriorityFilter, setSelectedPriorityFilter] = useState<PriorityLevel | "all">("all");
+  const [selectedPlayStatus, setSelectedPlayStatus] = useState<GamePlayStatus | "all">("all");
   const [toWatchSortBy, setToWatchSortBy] = useState<"priority" | "newest" | "release" | "title">("priority");
   const [watchedSortBy, setWatchedSortBy] = useState<"newest" | "rating" | "priority" | "release" | "title">("newest");
   const [sortBy] = useState<"newest" | "rating" | "release">("newest");
@@ -190,8 +220,6 @@ export default function App() {
   const [watchedCategory, setWatchedCategory] = useState<WatchedCategory>(() =>
     getLocalWatchedCategory()
   );
-
-  const [blendEnabled, setBlendEnabled] = useState<boolean>(() => getLocalBlendEnabled());
 
   // Priority modal state when adding to watchlist
   const [priorityModalMovie, setPriorityModalMovie] = useState<SearchResult | WatchlistMovie | null>(null);
@@ -268,6 +296,7 @@ export default function App() {
       setSelectedGenre(null);
       setSelectedPlatform(null);
       setSelectedPriorityFilter("all");
+      setSelectedPlayStatus("all");
       handleSetWatchedCategory("all");
     },
     [handleSetWatchedCategory]
@@ -573,6 +602,7 @@ export default function App() {
         setWatched((prev) => prev.filter((m) => m.id !== existingInWatched.id));
         setMovies((prev) => [unwatchedMovie, ...prev.filter((m) => m.id !== existingInWatched.id)]);
       } else {
+        const isGameItem = item.media_type === "game" || appMode === "gaming";
         const newRecord: WatchlistMovie = {
           id: "wl_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6),
           tmdb_id: item.tmdb_id,
@@ -581,12 +611,17 @@ export default function App() {
           release_year: item.release_year,
           media_type: item.media_type || (appMode === "gaming" ? "game" : "movie"),
           genres: item.genres || [],
-          platforms: normalizePlatformsList(item.platforms || []),
+          platforms: isGameItem
+            ? cleanGamePlatformsList(item.platforms || [])
+            : normalizePlatformsList(item.platforms || []),
           priority,
           watched: false,
           watched_date: null,
           rating: null,
           created_at: new Date().toISOString(),
+          metacritic: item.metacritic ?? null,
+          playtime_hours: "playtime_hours" in item ? (item.playtime_hours ?? null) : null,
+          play_status: isGameItem ? "backlog" : undefined,
         };
         const updated = [newRecord, ...current];
         saveActiveWatchlist(updated);
@@ -656,8 +691,32 @@ export default function App() {
         movie.watched_platform ||
           (movie.platforms && movie.platforms.length > 0 ? movie.platforms[0] : "")
       );
+      setUserHoursPlayed(
+        typeof movie.hours_played === "number" && movie.hours_played > 0
+          ? String(movie.hours_played)
+          : ""
+      );
+      setUserPlayStatus(movie.play_status === "dropped" ? "dropped" : "beaten");
     },
     []
+  );
+
+  const handleUpdateGameStatus = useCallback(
+    (movie: WatchlistMovie, status: GamePlayStatus) => {
+      const current = getActiveWatchlist();
+      const updatedMovie: WatchlistMovie = {
+        ...movie,
+        play_status: status,
+      };
+      const updated = current.map((m) => (m.id === movie.id ? updatedMovie : m));
+      saveActiveWatchlist(updated);
+      setMovies((prev) => prev.map((m) => (m.id === movie.id ? updatedMovie : m)));
+      setWatched((prev) => prev.map((m) => (m.id === movie.id ? updatedMovie : m)));
+      setDetailMovie((prev) =>
+        prev && "id" in prev && prev.id === movie.id ? updatedMovie : prev
+      );
+    },
+    [getActiveWatchlist, saveActiveWatchlist]
   );
 
   const handleToggleWatched = useCallback(
@@ -675,6 +734,7 @@ export default function App() {
         handleOpenWatchedModal(existingInWatchlist, 5);
       } else {
         const todayDate = getLocalTodayString();
+        const isGameItem = item.media_type === "game" || appMode === "gaming";
         const newRecord: WatchlistMovie = {
           id: "wl_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6),
           tmdb_id: item.tmdb_id,
@@ -683,11 +743,16 @@ export default function App() {
           release_year: item.release_year,
           media_type: item.media_type || (appMode === "gaming" ? "game" : "movie"),
           genres: item.genres || [],
-          platforms: normalizePlatformsList(item.platforms || []),
+          platforms: isGameItem
+            ? cleanGamePlatformsList(item.platforms || [])
+            : normalizePlatformsList(item.platforms || []),
           watched: false,
           watched_date: todayDate,
           rating: 5,
           created_at: new Date().toISOString(),
+          metacritic: item.metacritic ?? null,
+          playtime_hours: item.playtime_hours ?? null,
+          play_status: isGameItem ? "beaten" : undefined,
         };
         handleOpenWatchedModal(newRecord, 5);
       }
@@ -722,6 +787,9 @@ export default function App() {
 
     const updatedPlatforms = [finalPlatform];
 
+    const parsedHours = parseFloat(userHoursPlayed);
+    const isGameItem = watchedModalMovie.media_type === "game" || appMode === "gaming";
+
     const updatedMovie: WatchlistMovie = {
       ...watchedModalMovie,
       watched: true,
@@ -730,6 +798,11 @@ export default function App() {
       watched_source: userWatchedVenue,
       watched_platform: finalPlatform,
       platforms: updatedPlatforms,
+      hours_played:
+        isGameItem && !isNaN(parsedHours) && parsedHours >= 0
+          ? Number(parsedHours.toFixed(1))
+          : watchedModalMovie.hours_played ?? null,
+      play_status: isGameItem ? userPlayStatus : watchedModalMovie.play_status,
     };
 
     setMovies((prev) => prev.filter((m) => m.tmdb_id !== watchedModalMovie.tmdb_id));
@@ -1101,6 +1174,24 @@ export default function App() {
     };
   }, [movies, selectedGenre, selectedPlatform]);
 
+  const playStatusCounts = useMemo(() => {
+    let baseList = movies;
+    if (selectedGenre) baseList = baseList.filter((m) => (m.genres || []).includes(selectedGenre));
+    if (selectedPlatform) baseList = baseList.filter((m) => (m.platforms || []).includes(selectedPlatform));
+    let backlog = 0;
+    let playing = 0;
+    let beaten = 0;
+    let dropped = 0;
+    baseList.forEach((m) => {
+      const s = m.play_status || "backlog";
+      if (s === "playing") playing++;
+      else if (s === "beaten") beaten++;
+      else if (s === "dropped") dropped++;
+      else backlog++;
+    });
+    return { all: baseList.length, backlog, playing, beaten, dropped };
+  }, [movies, selectedGenre, selectedPlatform]);
+
   const processList = useCallback(
     (list: WatchlistMovie[], isWatchlistTab: boolean = false) => {
       let filtered = list;
@@ -1108,6 +1199,12 @@ export default function App() {
       if (selectedPlatform) filtered = filtered.filter((m) => (m.platforms || []).includes(selectedPlatform));
       if (isWatchlistTab && selectedPriorityFilter !== "all") {
         filtered = filtered.filter((m) => normalizePriority(m.priority) === selectedPriorityFilter);
+      }
+      if (appMode === "gaming" && selectedPlayStatus !== "all") {
+        filtered = filtered.filter((m) => {
+          const fallbackStatus: GamePlayStatus = m.watched ? "beaten" : "backlog";
+          return (m.play_status || fallbackStatus) === selectedPlayStatus;
+        });
       }
 
       const PRIORITY_RANK: Record<PriorityLevel, number> = {
@@ -1154,7 +1251,7 @@ export default function App() {
         return dateB - dateA;
       });
     },
-    [selectedGenre, selectedPlatform, selectedPriorityFilter, toWatchSortBy, watchedSortBy]
+    [selectedGenre, selectedPlatform, selectedPriorityFilter, selectedPlayStatus, appMode, toWatchSortBy, watchedSortBy]
   );
 
   const displayMovies = useMemo(() => processList(movies, true), [movies, processList]);
@@ -1270,8 +1367,8 @@ export default function App() {
 
     const defaultFallbackPoster =
       appMode === "gaming" || item.media_type === "game"
-        ? "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=300&auto=format&fit=crop&q=60"
-        : "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=300&auto=format&fit=crop&q=60";
+        ? "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%2318231c'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%2330d158' fill-opacity='0.14'/%3E%3Crect x='116' y='194' width='68' height='32' rx='16' stroke='%2330d158' stroke-width='4' fill='none'/%3E%3Cpath d='M134 205v10M129 210h10' stroke='%2330d158' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='164' cy='207' r='2.5' fill='%2330d158'/%3E%3Ccircle cx='170' cy='213' r='2.5' fill='%2330d158'/%3E%3C/svg%3E"
+        : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%231c1c1e'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%23f5c518' fill-opacity='0.14'/%3E%3Crect x='122' y='184' width='56' height='52' rx='8' stroke='%23f5c518' stroke-width='4' fill='none'/%3E%3Cpath d='M134 184v52M166 184v52M122 200h12M122 220h12M166 200h12M166 220h12' stroke='%23f5c518' stroke-width='3'/%3E%3C/svg%3E";
 
     const handleImgError = (e: React.SyntheticEvent<HTMLImageElement>) => {
       const target = e.currentTarget;
@@ -1311,10 +1408,10 @@ export default function App() {
             onMouseDown={() => handleLongPressStart(item.id)}
             onMouseUp={handleLongPressStop}
             onMouseLeave={handleLongPressStop}
-            className={`group relative aspect-[2/3] w-full rounded-xl overflow-hidden bg-zinc-900 border transition-all duration-200 shadow-sm hover:shadow-xl cursor-pointer ${
+            className={`group relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-[var(--surface2)] border transition-all duration-200 cursor-pointer ${
               isSelected
-                ? "border-amber-500 ring-2 ring-amber-500/50 scale-[0.98]"
-                : "border-zinc-800/80 hover:border-amber-500/50 hover:scale-[1.03]"
+                ? "border-[var(--brand)] ring-2 ring-[var(--brand)]/45 scale-[0.98]"
+                : "border-[var(--border)] shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:border-[var(--brand-border)] hover:scale-[1.02]"
             }`}
             title={item.title}
           >
@@ -1341,8 +1438,8 @@ export default function App() {
                 }}
                 className={`absolute top-1.5 left-1.5 p-1 rounded-lg shadow-lg backdrop-blur-md transition-all ${
                   isSelected
-                    ? "bg-amber-500 text-zinc-950 ring-2 ring-amber-400"
-                    : "bg-zinc-950/80 text-zinc-400 hover:text-zinc-100 border border-zinc-700"
+                    ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/60"
+                    : "bg-black/60 text-white/80 hover:text-white border border-white/20"
                 }`}
               >
                 <CheckSquare className="w-3.5 h-3.5" />
@@ -1383,18 +1480,18 @@ export default function App() {
             onMouseDown={() => handleLongPressStart(item.id)}
             onMouseUp={handleLongPressStop}
             onMouseLeave={handleLongPressStop}
-            className={`group bg-zinc-900/90 hover:bg-zinc-900 border rounded-xl p-2 sm:p-2.5 flex flex-col transition-all duration-200 shadow-sm hover:shadow-xl cursor-pointer relative h-full ${
+            className={`group bg-[var(--surface)] border rounded-2xl p-2 sm:p-2.5 flex flex-col transition-all duration-200 cursor-pointer relative h-full ${
               isSelected
-                ? "border-amber-500 bg-amber-500/10 ring-2 ring-amber-500/30"
-                : "border-zinc-800/80 hover:border-amber-500/40"
+                ? "border-[var(--brand)] bg-[var(--brand-soft)] ring-2 ring-[var(--brand)]/35"
+                : "border-[var(--border)] shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:border-[var(--brand-border)]"
             }`}
           >
             {/* Poster Aspect Container */}
-            <div className="relative aspect-[2/3] w-full rounded-lg overflow-hidden bg-zinc-800 shadow-md border border-zinc-800/80">
+            <div className="relative aspect-[2/3] w-full rounded-xl overflow-hidden bg-[var(--surface2)]">
               <img
                 src={poster || defaultFallbackPoster}
                 alt={item.title}
-                className="w-full h-full object-cover group-hover:scale-105 group-hover:brightness-105 transition-all duration-300"
+                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                 referrerPolicy="no-referrer"
                 onError={handleImgError}
               />
@@ -1409,8 +1506,8 @@ export default function App() {
                   }}
                   className={`absolute top-1.5 left-1.5 p-1 rounded-lg shadow-lg backdrop-blur-md transition-all ${
                     isSelected
-                      ? "bg-amber-500 text-zinc-950 ring-2 ring-amber-400"
-                      : "bg-zinc-950/80 text-zinc-400 hover:text-zinc-100 border border-zinc-700"
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/60"
+                      : "bg-black/60 text-white/80 hover:text-white border border-white/20"
                   }`}
                 >
                   <CheckSquare className="w-4 h-4" />
@@ -1425,7 +1522,7 @@ export default function App() {
                     e.stopPropagation();
                     handleDelete(item.id);
                   }}
-                  className="absolute top-1.5 right-1.5 bg-zinc-950/80 hover:bg-red-500/20 text-zinc-400 hover:text-red-400 p-1.5 rounded-lg border border-zinc-800/80 opacity-0 group-hover:opacity-100 transition-all backdrop-blur-xs shadow-md"
+                  className="absolute top-1.5 right-1.5 bg-black/55 hover:bg-red-500/85 text-white p-1.5 rounded-full opacity-0 group-hover:opacity-100 transition-all backdrop-blur-md cursor-pointer"
                   title="Delete title"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -1435,22 +1532,41 @@ export default function App() {
               {/* Bottom Overlay for Quick Actions */}
               {!isBatchMode && (
                 isWatchedTab ? (
-                  isTv && (
+                  <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setActiveTvDrawerMovie({ ...item, media_type: "tv" });
+                        handleOpenWatchedModal(item, item.rating || 5);
                       }}
-                      className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between bg-zinc-950/90 backdrop-blur-md px-2 py-0.5 rounded-lg border border-amber-500/35 text-amber-200 text-[10px] font-semibold shadow-md hover:bg-amber-500 hover:text-zinc-950 transition-colors"
+                      className="pointer-events-auto inline-flex items-center gap-1 h-[22px] px-2 rounded-full bg-black/68 hover:bg-black/82 backdrop-blur-md text-[10.5px] font-semibold text-white tabular-nums transition-colors cursor-pointer"
+                      title="Edit rating & date"
                     >
-                      <span className="flex items-center gap-1">
-                        <Tv className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-                        <span>TV</span>
-                      </span>
-                      <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""} Ep</span>
+                      <Star className="w-2.5 h-2.5 fill-[var(--brand)] text-[var(--brand)] shrink-0" />
+                      <span>{item.rating ? item.rating : "Rate"}</span>
                     </button>
-                  )
+
+                    {isTv && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveTvDrawerMovie({ ...item, media_type: "tv" });
+                        }}
+                        className="pointer-events-auto inline-flex items-center gap-1 h-[22px] px-2 rounded-full bg-black/68 hover:bg-[var(--brand)] backdrop-blur-md text-white hover:text-[var(--brand-fg)] text-[10px] font-semibold tabular-nums transition-colors cursor-pointer"
+                        title="Track episodes"
+                      >
+                        <Tv className="w-2.5 h-2.5 shrink-0" />
+                        <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""}</span>
+                      </button>
+                    )}
+
+                    {(appMode === "gaming" || item.media_type === "game") && item.play_status === "dropped" && (
+                      <span className="inline-flex items-center h-[20px] px-2 rounded-full bg-rose-500/80 backdrop-blur-md text-[9.5px] font-semibold text-white leading-none">
+                        Dropped
+                      </span>
+                    )}
+                  </div>
                 ) : isTv ? (
                   <button
                     type="button"
@@ -1458,13 +1574,13 @@ export default function App() {
                       e.stopPropagation();
                       setActiveTvDrawerMovie({ ...item, media_type: "tv" });
                     }}
-                    className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between bg-zinc-950/90 backdrop-blur-md px-2 py-1 rounded-lg border border-zinc-700/80 hover:border-amber-400/50 text-zinc-100 hover:text-amber-200 text-[10px] font-semibold shadow-md transition-colors group/trackbtn"
+                    className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between bg-black/70 hover:bg-black/85 backdrop-blur-md px-2.5 py-1.5 rounded-full text-white text-[10px] font-semibold transition-colors cursor-pointer"
                   >
                     <span className="flex items-center gap-1">
-                      <ListOrdered className="w-3 h-3 text-amber-400 group-hover/trackbtn:scale-110 transition-transform shrink-0" />
+                      <ListOrdered className="w-3 h-3 text-[var(--brand)] shrink-0" />
                       <span className="truncate">Track Ep</span>
                     </span>
-                    <span className="text-[9px] font-bold bg-zinc-800 px-1 py-0.2 rounded text-zinc-300 shrink-0">
+                    <span className="text-[10px] font-semibold opacity-80 tabular-nums shrink-0">
                       {watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""}
                     </span>
                   </button>
@@ -1475,7 +1591,7 @@ export default function App() {
                       e.stopPropagation();
                       handleOpenWatchedModal(item, 5);
                     }}
-                    className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-center gap-1 bg-gradient-to-r from-amber-400 to-amber-300 hover:from-amber-300 hover:to-yellow-200 text-zinc-950 text-[10px] font-bold py-1 px-2 rounded-lg transition-all shadow-sm shadow-amber-500/20 active:scale-95 cursor-pointer"
+                    className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-center gap-1 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-[10.5px] font-semibold py-1.5 px-2.5 rounded-full transition-all shadow-sm active:scale-95 cursor-pointer"
                   >
                     <Check className="w-3 h-3 stroke-[2.5]" />
                     <span>{appMode === "gaming" ? "Played" : "Watched"}</span>
@@ -1485,39 +1601,31 @@ export default function App() {
             </div>
 
             {/* Bottom Title & Details */}
-            <div className="mt-2 flex-1 flex flex-col justify-between">
+            <div className="mt-2.5 px-0.5 flex-1 flex flex-col justify-between gap-1">
               <h3
-                className="font-medium text-xs text-zinc-200 line-clamp-1 group-hover:text-amber-400 transition-colors leading-snug"
+                className="font-semibold text-xs text-[var(--text)] line-clamp-1 group-hover:text-[var(--brand-text)] transition-colors leading-snug tracking-[-0.01em]"
                 title={item.title}
               >
                 {item.title}
               </h3>
-              <div className="flex items-center justify-between mt-1 text-[10px] sm:text-[11px] text-zinc-500">
-                <span>{item.release_year || (appMode === "gaming" || item.media_type === "game" ? "Video Game" : isTv ? "TV Series" : "Movie")}</span>
+              <div className="flex items-center justify-between gap-1.5 min-w-0 text-[11px] text-[var(--text-3)]">
+                <span className="tabular-nums shrink-0">
+                  {item.release_year || (appMode === "gaming" || item.media_type === "game" ? "Game" : isTv ? "Series" : "Movie")}
+                  {isWatchedTab && (appMode === "gaming" || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0
+                    ? ` · ${item.hours_played}h`
+                    : ""}
+                </span>
                 {isWatchedTab ? (
-                  <div className="flex items-center gap-1.5">
-                    {(item.watched_platform || (item.platforms && item.platforms.length > 0)) && (
-                      <OttBadge
-                        platform={item.watched_platform || item.platforms[0]}
-                        size="xs"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenWatchedModal(item, item.rating || 5);
-                      }}
-                      className="text-zinc-400 hover:text-amber-300 flex items-center gap-0.5 transition-colors font-medium cursor-pointer"
-                      title="Edit rating & venue"
-                    >
-                      <Edit3 className="w-2.5 h-2.5" />
-                      <span>Edit</span>
-                    </button>
-                  </div>
+                  (item.watched_platform || (item.platforms && item.platforms.length > 0)) && (
+                    <OttBadge
+                      platform={item.watched_platform || item.platforms[0]}
+                      size="xs"
+                      className="max-w-[92px]"
+                    />
+                  )
                 ) : (
                   (item.platforms || []).length > 0 && (
-                    <span className="text-[10px] text-amber-300 font-medium truncate max-w-[80px]">
+                    <span className="text-[10px] text-[var(--brand-text)] font-medium truncate max-w-[80px]">
                       {item.platforms[0]}
                     </span>
                   )
@@ -1562,16 +1670,16 @@ export default function App() {
             onMouseDown={() => handleLongPressStart(item.id)}
             onMouseUp={handleLongPressStop}
             onMouseLeave={handleLongPressStop}
-            className={`group bg-zinc-900/90 hover:bg-zinc-900 border rounded-xl p-2.5 sm:p-3 flex items-center justify-between gap-3 sm:gap-4 transition-all duration-200 shadow-sm hover:shadow-xl cursor-pointer relative ${
+            className={`group bg-[var(--surface)] border rounded-2xl p-2.5 sm:p-3 flex items-center justify-between gap-3 sm:gap-4 transition-all duration-200 cursor-pointer relative ${
               isSelected
-                ? "border-amber-500 bg-amber-500/10 ring-2 ring-amber-500/30"
-                : "border-zinc-800/80 hover:border-amber-500/35"
+                ? "border-[var(--brand)] bg-[var(--brand-soft)] ring-2 ring-[var(--brand)]/35"
+                : "border-[var(--border)] shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:border-[var(--brand-border)]"
             }`}
           >
             {/* Left Content Area: Thumbnail + Info */}
             <div className="relative z-10 flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
               {/* Compact Poster Thumbnail */}
-              <div className="w-12 h-16 sm:w-13 sm:h-18 rounded-lg overflow-hidden bg-zinc-900 shrink-0 shadow-md ring-1 ring-white/10 relative">
+              <div className="w-12 h-16 sm:w-13 sm:h-18 rounded-xl overflow-hidden bg-[var(--surface2)] shrink-0">
                 <img
                   src={poster || defaultFallbackPoster}
                   alt={item.title}
@@ -1586,7 +1694,7 @@ export default function App() {
               <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3
-                    className="font-semibold text-sm sm:text-[15px] text-zinc-100 truncate group-hover:text-amber-400 transition-colors leading-tight"
+                    className="font-semibold text-sm sm:text-[15px] text-[var(--text)] truncate group-hover:text-[var(--brand-text)] transition-colors leading-tight tracking-[-0.012em]"
                     title={item.title}
                   >
                     {item.title}
@@ -1602,17 +1710,15 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Minimalist Subtitle Line with dot separators instead of heavy colored boxes */}
-                <div className="flex items-center gap-1.5 text-xs text-zinc-400 flex-wrap">
-                  {item.release_year && (
-                    <span className="font-medium text-zinc-400">{item.release_year}</span>
-                  )}
+                {/* Minimalist Subtitle Line with dot separators */}
+                <div className="flex items-center gap-1.5 text-xs text-[var(--text-3)] flex-wrap">
+                  {item.release_year && <span className="tabular-nums">{item.release_year}</span>}
 
-                  <span className="text-zinc-600">•</span>
+                  <span aria-hidden="true">·</span>
 
-                  <span className="text-zinc-400">
+                  <span>
                     {appMode === "gaming" || item.media_type === "game"
-                      ? "Video Game"
+                      ? "Game"
                       : isItemAnime(item)
                       ? "Anime"
                       : isTv
@@ -1622,8 +1728,8 @@ export default function App() {
 
                   {firstOtt && (
                     <>
-                      <span className="text-zinc-600">•</span>
-                      <span className="text-amber-400/90 font-medium text-[11px] truncate max-w-[80px] sm:max-w-[120px]">
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[var(--brand-text)] font-medium text-[11px] truncate max-w-[90px] sm:max-w-[140px]">
                         {firstOtt}
                       </span>
                     </>
@@ -1632,17 +1738,17 @@ export default function App() {
                   {/* TV Episode Progress */}
                   {isTv && (
                     <>
-                      <span className="text-zinc-600">•</span>
+                      <span aria-hidden="true">·</span>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveTvDrawerMovie({ ...item, media_type: "tv" });
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 font-medium hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] text-[var(--brand-text)] font-medium hover:underline cursor-pointer tabular-nums"
                         title="Track episodes"
                       >
-                        <ListOrdered className="w-3 h-3 text-amber-400 shrink-0" />
+                        <ListOrdered className="w-3 h-3 shrink-0" />
                         <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""} Ep</span>
                       </button>
                     </>
@@ -1660,37 +1766,35 @@ export default function App() {
                     e.stopPropagation();
                     handleToggleSelectMovie(item.id);
                   }}
-                  className={`p-1.5 rounded-xl transition-all shadow-xs ${
+                  className={`p-1.5 rounded-xl transition-all ${
                     isSelected
-                      ? "bg-amber-500 text-zinc-950 ring-2 ring-amber-400"
-                      : "bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-700"
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/50"
+                      : "bg-[var(--surface2)] text-[var(--text-2)] border border-[var(--border)]"
                   }`}
                 >
                   <CheckSquare className="w-4 h-4" />
                 </button>
               ) : isWatchedTab ? (
-                /* Watched Tab: Star Rating */
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     handleOpenWatchedModal(item, item.rating || 5);
                   }}
-                  className="flex items-center gap-1 bg-zinc-900/90 hover:bg-amber-500/20 text-amber-400 px-2.5 py-1 rounded-xl border border-amber-500/30 text-xs font-bold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 h-[28px] bg-[var(--brand-soft)] hover:opacity-90 text-[var(--brand-text)] px-2.5 rounded-full text-xs font-semibold tabular-nums transition-all active:scale-95 cursor-pointer"
                   title="Click to edit rating"
                 >
-                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                  <span>{item.rating ? `${item.rating}★` : "Rate"}</span>
+                  <Star className="w-3 h-3 fill-[var(--brand)] text-[var(--brand)] shrink-0" />
+                  <span>{item.rating ? item.rating : "Rate"}</span>
                 </button>
               ) : (
-                /* To Watch Tab: Sleek Watched Button */
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     handleOpenWatchedModal(item, 5);
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-100 hover:text-zinc-950 text-zinc-300 text-xs font-semibold border border-zinc-700/70 transition-all shadow-xs active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 h-[30px] px-3 rounded-full bg-[var(--surface2)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] text-[var(--text)] text-xs font-semibold transition-all active:scale-95 cursor-pointer"
                   title={appMode === "gaming" ? "Mark as Played" : "Mark as Watched"}
                 >
                   <Check className="w-3.5 h-3.5 stroke-[2.2]" />
@@ -1698,7 +1802,6 @@ export default function App() {
                 </button>
               )}
 
-              {/* Discreet Delete Button */}
               {!isBatchMode && (
                 <button
                   id={`delete-btn-${item.id}`}
@@ -1707,7 +1810,7 @@ export default function App() {
                     e.stopPropagation();
                     handleDelete(item.id);
                   }}
-                  className="p-1.5 rounded-xl text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors opacity-80 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                  className="p-1.5 rounded-full text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors opacity-80 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                   title="Delete title"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -1747,18 +1850,18 @@ export default function App() {
           onMouseDown={() => handleLongPressStart(item.id)}
           onMouseUp={handleLongPressStop}
           onMouseLeave={handleLongPressStop}
-          className={`group bg-zinc-900/90 hover:bg-zinc-900 border rounded-xl p-3.5 sm:p-4 flex gap-3.5 sm:gap-4 transition-all duration-200 shadow-sm hover:shadow-xl cursor-pointer relative ${
+          className={`group bg-[var(--surface)] border rounded-2xl p-3.5 sm:p-4 flex gap-3.5 sm:gap-4 transition-all duration-200 cursor-pointer relative ${
             isSelected
-              ? "border-amber-500 bg-amber-500/10 ring-2 ring-amber-500/30"
-              : "border-zinc-800/80 hover:border-amber-500/35"
+              ? "border-[var(--brand)] bg-[var(--brand-soft)] ring-2 ring-[var(--brand)]/35"
+              : "border-[var(--border)] shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:border-[var(--brand-border)]"
           }`}
         >
           {/* Thumbnail - Cinematic 2:3 aspect ratio with proportional width */}
-          <div className="relative rounded-lg overflow-hidden bg-zinc-800 shrink-0 shadow-md border border-zinc-800/80 w-24 sm:w-28 md:w-32 aspect-[2/3] self-start">
+          <div className="relative rounded-xl overflow-hidden bg-[var(--surface2)] shrink-0 w-24 sm:w-28 md:w-30 aspect-[2/3] self-start">
             <img
               src={poster || defaultFallbackPoster}
               alt={item.title}
-              className="w-full h-full object-cover group-hover:scale-105 group-hover:brightness-105 transition-all duration-300"
+              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
               referrerPolicy="no-referrer"
               onError={handleImgError}
             />
@@ -1767,9 +1870,9 @@ export default function App() {
           <div className="flex-1 min-w-0 flex flex-col justify-between">
             <div>
               {/* Header: Title & Delete / Select Checkbox */}
-              <div className="flex items-start justify-between gap-1.5">
+              <div className="flex items-start justify-between gap-2">
                 <h3
-                  className="font-bold text-zinc-100 line-clamp-1 group-hover:text-amber-400 transition-colors text-sm sm:text-base"
+                  className="font-semibold text-[var(--text)] line-clamp-1 group-hover:text-[var(--brand-text)] transition-colors text-sm sm:text-[15px] tracking-[-0.015em]"
                   title={item.title}
                 >
                   {item.title}
@@ -1781,10 +1884,10 @@ export default function App() {
                       e.stopPropagation();
                       handleToggleSelectMovie(item.id);
                     }}
-                    className={`p-1.5 rounded-lg transition-all shadow-xs shrink-0 ${
+                    className={`p-1.5 rounded-xl transition-all shrink-0 ${
                       isSelected
-                        ? "bg-amber-500 text-zinc-950 ring-2 ring-amber-400"
-                        : "bg-zinc-950 text-zinc-400 hover:text-zinc-200 border border-zinc-700"
+                        ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/50"
+                        : "bg-[var(--surface2)] text-[var(--text-2)] border border-[var(--border)]"
                     }`}
                   >
                     <CheckSquare className="w-4 h-4" />
@@ -1797,7 +1900,7 @@ export default function App() {
                       e.stopPropagation();
                       handleDelete(item.id);
                     }}
-                    className="bg-zinc-950 hover:bg-red-950/80 text-zinc-500 hover:text-red-400 border border-zinc-800/90 hover:border-red-500/40 p-1.5 rounded-lg transition-colors shadow-2xs shrink-0 cursor-pointer"
+                    className="p-1.5 rounded-full text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
                     title="Delete title"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1805,53 +1908,79 @@ export default function App() {
                 )}
               </div>
 
-              {/* Metadata Tag Row */}
-              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                {/* To Watch Tab: Priority Badge ONLY for Must Watch */}
+              {/* Clean unboxed metadata row */}
+              <div className="flex items-center gap-1.5 mt-1 flex-wrap text-xs text-[var(--text-3)]">
                 {showCardPriorityBadge && (
                   <PriorityBadge
                     priority="must_watch"
-                    size="sm"
+                    size="xs"
                     interactive={!isBatchMode}
                     appMode={appMode}
                     onSelectPriority={(newP) => handleUpdatePriority(item, newP)}
                   />
                 )}
 
-                {appMode === "gaming" || item.media_type === "game" ? (
-                  <span className="text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-md bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-emerald-600/15 text-emerald-300 border border-emerald-500/35 shadow-[0_1px_4px_rgba(16,185,129,0.1)] flex items-center gap-1">
-                    <Gamepad2 className="w-2.5 h-2.5 text-emerald-400" />
-                    <span>Video Game</span>
-                  </span>
-                ) : isItemAnime(item) ? (
-                  <span className="text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-md bg-gradient-to-r from-purple-500/15 via-fuchsia-500/10 to-pink-500/15 text-purple-200 border border-purple-400/35 shadow-[0_1px_4px_rgba(168,85,247,0.1)] flex items-center gap-1">
-                    <Sparkles className="w-2.5 h-2.5 text-purple-300" />
-                    <span>{isTv ? "Anime Series" : "Anime Movie"}</span>
-                  </span>
-                ) : isTv ? (
-                  <span className="text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-md bg-gradient-to-r from-blue-500/15 via-sky-500/10 to-indigo-500/15 text-blue-200 border border-blue-400/35 shadow-[0_1px_4px_rgba(59,130,246,0.1)] flex items-center gap-1">
-                    <Tv className="w-2.5 h-2.5 text-blue-300" />
-                    <span>TV Series</span>
-                  </span>
-                ) : (
-                  <span className="text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-md bg-gradient-to-r from-zinc-800/80 to-zinc-850/80 text-zinc-200 border border-zinc-700/60 shadow-2xs flex items-center gap-1">
-                    <Film className="w-2.5 h-2.5 text-zinc-400" />
-                    <span>Movie</span>
-                  </span>
-                )}
+                <span className={appMode === "gaming" || item.media_type === "game" ? "text-[var(--brand-text)] font-medium" : ""}>
+                  {appMode === "gaming" || item.media_type === "game"
+                    ? "Game"
+                    : isItemAnime(item)
+                    ? isTv ? "Anime Series" : "Anime Film"
+                    : isTv
+                    ? "TV Series"
+                    : "Movie"}
+                </span>
+
                 {item.release_year && (
-                  <span className="text-[11px] text-zinc-400 font-medium">
-                    {item.release_year}
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">{item.release_year}</span>
+                  </>
+                )}
+
+                {(appMode === "gaming" || item.media_type === "game") && item.metacritic && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={`inline-flex items-center h-[19px] px-2 rounded-full text-[10px] font-semibold tabular-nums leading-none ${
+                        item.metacritic >= 85
+                          ? "bg-emerald-500/[0.10] dark:bg-emerald-400/[0.12] text-emerald-700 dark:text-emerald-300"
+                          : item.metacritic >= 75
+                          ? "bg-amber-500/[0.10] dark:bg-amber-400/[0.12] text-amber-800 dark:text-amber-300"
+                          : "bg-[var(--surface2)] text-[var(--text-2)]"
+                      }`}
+                    >
+                      {item.metacritic} Meta
+                    </span>
+                  </>
+                )}
+
+                {(appMode === "gaming" || item.media_type === "game") && item.play_status === "playing" && !item.watched && (
+                  <span className="inline-flex items-center h-[19px] px-2 rounded-full text-[10px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-text)] leading-none">
+                    Playing
                   </span>
                 )}
+
+                {(appMode === "gaming" || item.media_type === "game") && item.play_status === "dropped" && (
+                  <span className="inline-flex items-center h-[19px] px-2 rounded-full text-[10px] font-semibold bg-rose-500/[0.10] dark:bg-rose-400/[0.12] text-rose-700 dark:text-rose-300 leading-none">
+                    Dropped
+                  </span>
+                )}
+
+                {(appMode === "gaming" || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
+                  <span className="text-[10.5px] font-medium text-[var(--text-2)] tabular-nums">
+                    {item.hours_played}h
+                  </span>
+                )}
+
                 {isWatchedTab && item.watched_date && (
-                  <span className="text-[10px] text-zinc-500 font-medium ml-auto hidden sm:inline">
-                    {item.watched_date}
+                  <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-[var(--surface2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08] text-[10.5px] font-medium text-[var(--text-2)] tabular-nums ml-auto hidden sm:inline-flex leading-none whitespace-nowrap">
+                    <Calendar className="w-2.5 h-2.5 text-[var(--brand-text)] shrink-0" />
+                    <span>{formatHumanDate(item.watched_date)}</span>
                   </span>
                 )}
               </div>
 
-              {/* OTT Badges with platform accent theme - Top 3 max */}
+              {/* Platforms - Top 3 max */}
               {(() => {
                 const rawPlatforms = isWatchedTab
                   ? [item.watched_platform || (item.platforms && item.platforms[0])].filter(Boolean) as string[]
@@ -1859,7 +1988,7 @@ export default function App() {
                 if (!rawPlatforms.length) return null;
                 const displayPlatforms = rawPlatforms.slice(0, 3);
                 return (
-                  <div className="flex flex-wrap gap-1.5 mt-2">
+                  <div className="flex flex-wrap gap-1.5 mt-2.5">
                     {displayPlatforms.map((p) => (
                       <OttBadge key={p} platform={p} size="sm" />
                     ))}
@@ -1870,7 +1999,7 @@ export default function App() {
 
             {/* Bottom Action / Episode Tracker / Rating */}
             {!isBatchMode && (
-              <div className="mt-auto pt-2">
+              <div className="mt-auto pt-3">
                 {!item.watched ? (
                   isTv ? (
                     <button
@@ -1880,24 +2009,22 @@ export default function App() {
                         e.stopPropagation();
                         setActiveTvDrawerMovie({ ...item, media_type: "tv" });
                       }}
-                      className="w-full flex items-center justify-between gap-2 bg-gradient-to-r from-zinc-900/90 via-[#18181b] to-zinc-900/90 hover:from-zinc-850 hover:to-zinc-800 border border-zinc-800/90 hover:border-amber-400/40 rounded-xl text-xs font-semibold text-zinc-100 transition-all duration-200 active:scale-[0.99] shadow-xs py-2 sm:py-2.5 px-3 group/tracker"
+                      className="w-full flex items-center justify-between gap-2 bg-[var(--surface2)]/65 hover:bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--brand-border)] rounded-xl text-xs font-semibold text-[var(--text)] transition-all duration-200 active:scale-[0.99] py-2 px-3 cursor-pointer"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <ListOrdered className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                        <span className="truncate group-hover/tracker:text-amber-300 transition-colors">
-                          Track Ep
-                        </span>
+                        <ListOrdered className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                        <span className="truncate">Track Ep</span>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[11px] font-medium text-zinc-400">
+                      <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                        <span className="text-[11px] font-medium text-[var(--text-3)]">
                           {watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""} Ep
                         </span>
                         {progressPercent > 0 && (
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shadow-xs ${
+                            className={`inline-flex items-center h-[19px] text-[10px] font-semibold px-2 rounded-full leading-none ${
                               progressPercent === 100
-                                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                                : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                ? "bg-emerald-500/[0.12] dark:bg-emerald-400/[0.14] text-emerald-700 dark:text-emerald-300"
+                                : "bg-[var(--brand-soft)] text-[var(--brand-text)]"
                             }`}
                           >
                             {progressPercent}%
@@ -1913,21 +2040,21 @@ export default function App() {
                         e.stopPropagation();
                         handleOpenWatchedModal(item, 5);
                       }}
-                      className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-400 via-amber-400 to-amber-300 hover:from-amber-300 hover:to-yellow-200 text-zinc-950 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-200 active:scale-98 shadow-sm shadow-amber-500/20 py-2 sm:py-2.5 px-3 cursor-pointer"
+                      className="w-full flex items-center justify-center gap-1.5 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-[0.98] shadow-[0_2px_10px_var(--brand-shadow)] py-2 px-3 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
                       <span className="whitespace-nowrap">{appMode === "gaming" ? "Mark as Played" : "Mark as Watched"}</span>
                     </button>
                   )
                 ) : (
-                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleOpenWatchedModal(item, item.rating || 5);
                       }}
-                      className="flex items-center gap-1.5 bg-gradient-to-r from-amber-500/12 to-yellow-500/8 hover:from-amber-500/20 hover:to-yellow-500/15 border border-amber-500/25 px-2 py-1 rounded-lg transition-all group/rate cursor-pointer shadow-xs"
+                      className="inline-flex items-center gap-1.5 h-[30px] bg-[var(--brand-soft)] hover:opacity-90 px-3 rounded-full transition-all active:scale-95 cursor-pointer"
                       title="Click to edit rating & date"
                     >
                       <StarRating
@@ -1940,19 +2067,26 @@ export default function App() {
                     </button>
 
                     <div className="flex items-center gap-1.5">
-                      {isTv ? (
+                      {(appMode === "gaming" || item.media_type === "game") && item.play_status === "beaten" && (
+                        <span className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full text-[11px] font-medium bg-emerald-500/[0.10] dark:bg-emerald-400/[0.12] text-emerald-700 dark:text-emerald-300 leading-none">
+                          <Check className="w-3 h-3 stroke-[2.5]" />
+                          <span>Beaten</span>
+                        </span>
+                      )}
+
+                      {isTv && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             setActiveTvDrawerMovie({ ...item, media_type: "tv" });
                           }}
-                          className="text-[10px] sm:text-[11px] text-amber-200 hover:text-white bg-gradient-to-r from-amber-500/15 to-yellow-500/10 hover:from-amber-500/25 hover:to-yellow-500/20 border border-amber-500/30 px-2 py-0.5 rounded-lg font-semibold transition-all flex items-center gap-1 shadow-2xs whitespace-nowrap"
+                          className="inline-flex items-center gap-1 h-[30px] text-[11px] text-[var(--brand-text)] bg-[var(--brand-soft)] hover:opacity-90 px-2.5 rounded-full font-medium transition-all whitespace-nowrap tabular-nums active:scale-95 cursor-pointer"
                         >
-                          <Tv className="w-3 h-3 text-amber-400 shrink-0" />
+                          <Tv className="w-3 h-3 shrink-0" />
                           <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""} Ep</span>
                         </button>
-                      ) : null}
+                      )}
 
                       <button
                         type="button"
@@ -1960,10 +2094,10 @@ export default function App() {
                           e.stopPropagation();
                           handleOpenWatchedModal(item, item.rating || 5);
                         }}
-                        className="text-[10px] text-zinc-300 hover:text-white bg-zinc-900/80 hover:bg-zinc-800 px-2 py-0.5 rounded-lg border border-zinc-800 hover:border-zinc-700 transition-all flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
+                        className="inline-flex items-center gap-1 h-[30px] text-[11px] text-[var(--text-2)] hover:text-[var(--text)] bg-[var(--surface2)] hover:opacity-90 px-2.5 rounded-full transition-all shrink-0 active:scale-95 cursor-pointer"
                         title="Edit rating & date"
                       >
-                        <Edit3 className="w-3 h-3 text-zinc-400" />
+                        <Edit3 className="w-3 h-3" />
                         <span className="hidden sm:inline font-medium">Edit</span>
                       </button>
                     </div>
@@ -1978,40 +2112,35 @@ export default function App() {
   };
 
   return (
-    <div id="bucklist-app" className="min-h-screen w-full max-w-full overflow-x-hidden bg-zinc-950 text-zinc-100 flex flex-col items-center pb-36 sm:pb-28">
-      <div className="w-full max-w-6xl xl:max-w-7xl px-3.5 py-4 sm:px-6 lg:px-8 overflow-x-hidden">
-        {/* Header Bar */}
-        <header id="app-header" className="flex items-center justify-between gap-2 sm:gap-4 py-2 sm:py-3 mb-2 sm:mb-3 w-full min-w-0">
-          <div className="flex items-center gap-2 sm:gap-3 select-none min-w-0 shrink">
+    <div
+      id="bucklist-app"
+      className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-col items-center pb-44 sm:pb-28 transition-colors duration-200"
+    >
+      <div className="w-full max-w-6xl xl:max-w-7xl px-4 py-4 sm:px-6 lg:px-8 overflow-x-clip">
+        {/* Apple HIG Translucent Header Bar */}
+        <header id="app-header" className="flex items-center justify-between gap-2 sm:gap-4 py-2 sm:py-3 mb-4 sm:mb-5 w-full min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 select-none min-w-0 shrink">
             <div
               id="logo-badge"
-              className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center text-zinc-950 shadow-lg ring-1 transition-all duration-300 shrink-0 ${
-                appMode === "gaming"
-                  ? "bg-gradient-to-br from-emerald-400 via-teal-400 to-emerald-500 shadow-emerald-500/25 ring-emerald-400/50"
-                  : "bg-gradient-to-br from-amber-400 to-amber-500 shadow-amber-500/20 ring-amber-400/40"
-              }`}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-[13px] bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center shadow-[0_4px_14px_var(--brand-shadow)] transition-all duration-300 shrink-0"
             >
               {appMode === "gaming" ? (
-                <Gamepad2 className="w-5 h-5 fill-zinc-950 stroke-[2.5]" />
+                <Gamepad2 className="w-5 h-5 stroke-[2.2]" />
               ) : (
-                <Bookmark className="w-5 h-5 fill-zinc-950 stroke-[2.5]" />
+                <Bookmark className="w-5 h-5 fill-current stroke-[2.2]" />
               )}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-zinc-100 shrink-0">
-                  <span>Bucklist</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-lg sm:text-xl font-bold tracking-[-0.025em] text-[var(--text)] shrink-0 whitespace-nowrap">
+                  Bucklist
                 </h1>
-                {/* Interactive Mode Switcher Badge */}
+                {/* Mode Switcher Segmented Control */}
                 <button
                   id="media-mode-toggle-badge"
                   type="button"
                   onClick={() => handleToggleAppMode(appMode === "cinema" ? "gaming" : "cinema")}
-                  className={`group inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-bold tracking-wide uppercase transition-all duration-200 cursor-pointer shadow-xs border active:scale-95 shrink-0 whitespace-nowrap ${
-                    appMode === "gaming"
-                      ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border-emerald-500/30 hover:border-emerald-400/60 ring-1 ring-emerald-500/20"
-                      : "bg-amber-400/10 hover:bg-amber-400/20 text-amber-400/90 hover:text-amber-300 border-amber-400/20 hover:border-amber-400/50 ring-1 ring-amber-400/10"
-                  }`}
+                  className="group inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all duration-200 cursor-pointer border bg-[var(--brand-soft)] border-[var(--brand-border)] text-[var(--brand-text)] active:scale-95 shrink-0 whitespace-nowrap"
                   title={
                     appMode === "cinema"
                       ? "Switch to Gaming Bucklist (Video Games)"
@@ -2019,51 +2148,50 @@ export default function App() {
                   }
                 >
                   {appMode === "gaming" ? (
-                    <Gamepad2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 group-hover:scale-110 transition-transform" />
+                    <Gamepad2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                   ) : (
-                    <Film className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-amber-400 group-hover:scale-110 transition-transform" />
+                    <Film className="w-3 h-3 shrink-0" />
                   )}
                   <span>{appMode === "gaming" ? "Gaming" : "Cinema"}</span>
-                  <ArrowUpDown className="w-2 h-2 sm:w-2.5 sm:h-2.5 opacity-60 group-hover:opacity-100 transition-opacity ml-0.5" />
+                  <ArrowUpDown className="w-2.5 h-2.5 opacity-60 group-hover:opacity-100 transition-opacity ml-0.5" />
                 </button>
               </div>
-              <p className="text-[11px] text-zinc-500 hidden sm:block font-medium truncate">
+              <p className="text-[12px] text-[var(--text-3)] hidden sm:block truncate">
                 {appMode === "gaming"
-                  ? "Personal Video Game Backlog & Tracker"
-                  : "Personal Movie & Series Tracker"}
+                  ? "Video game backlog and progress tracker"
+                  : "Personal movie and series tracker"}
               </p>
             </div>
           </div>
 
           {/* Top Actions */}
           <div id="header-actions" className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Universal Search Button */}
             <button
               id="open-universal-search-btn"
               type="button"
               onClick={() => setIsUniversalSearchOpen(true)}
-              className="flex items-center justify-center gap-1.5 h-8.5 sm:h-9 px-2.5 sm:px-3 rounded-xl text-xs font-semibold bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800/90 hover:border-zinc-700 active:scale-95 transition-all duration-150 cursor-pointer shadow-xs group shrink-0"
-              title="Universal Search"
+              className="flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium bg-[var(--surface)] hover:bg-[var(--card-hover)] text-[var(--text)] border border-[var(--border)] shadow-[var(--shadow-xs)] active:scale-95 transition-all duration-150 cursor-pointer shrink-0 whitespace-nowrap"
+              title="Universal Search (⌘K)"
               aria-label="Universal Search"
             >
-              <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-amber-400 group-hover:text-amber-300 transition-colors" />
-              <span className="hidden sm:inline font-medium">Search</span>
+              <Search className="w-4 h-4 shrink-0 text-[var(--brand-text)]" />
+              <span className="hidden sm:inline">Search</span>
             </button>
 
             <button
               id="open-settings-page-btn"
               type="button"
               onClick={() => setTab(tab === "settings" ? "towatch" : "settings")}
-              className={`flex items-center justify-center gap-1.5 h-8.5 sm:h-9 px-2.5 sm:px-3 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer shadow-xs border shrink-0 ${
+              className={`flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium transition-all duration-150 cursor-pointer border shadow-[var(--shadow-xs)] active:scale-95 shrink-0 whitespace-nowrap ${
                 tab === "settings"
-                  ? "bg-zinc-800 text-amber-400 border-amber-500/50 shadow-sm ring-1 ring-amber-400/25 font-bold"
-                  : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border-zinc-800/90 hover:border-zinc-700 active:scale-95"
+                  ? "bg-[var(--brand-soft)] text-[var(--brand-text)] border-[var(--brand-border)] font-semibold"
+                  : "bg-[var(--surface)] hover:bg-[var(--card-hover)] text-[var(--text-2)] hover:text-[var(--text)] border-[var(--border)]"
               }`}
               title="Settings & Data Management"
               aria-label="Settings & Data Management"
             >
-              <Settings className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 transition-transform duration-200 ${tab === "settings" ? "text-amber-400 rotate-90" : "text-zinc-400 group-hover:text-amber-400"}`} />
-              <span className="hidden sm:inline font-medium">Settings</span>
+              <Settings className={`w-4 h-4 shrink-0 transition-transform duration-200 ${tab === "settings" ? "rotate-90" : ""}`} />
+              <span className="hidden sm:inline">Settings</span>
             </button>
           </div>
         </header>
@@ -2073,47 +2201,36 @@ export default function App() {
             watched={watched}
             movies={movies}
             tvProgressMap={tvProgressMap}
-            blendEnabled={blendEnabled}
-            onToggleBlend={(enabled) => {
-              setBlendEnabled(enabled);
-            }}
             onDataUpdated={() => {
               fetchAll();
               setTvProgressMap(getLocalTvProgress());
             }}
             onNavigateToWatchlist={() => setTab("towatch")}
-          />
-        ) : tab === "blend" && blendEnabled ? (
-          <BlendView
-            watchlist={movies}
-            watchedList={watched}
-            onOpenDetailModal={(item) => setDetailMovie(item)}
+            theme={theme}
+            onThemeChange={handleSetTheme}
+            appMode={appMode}
+            onChangeAppMode={handleToggleAppMode}
           />
         ) : (
           <>
-            {/* Section Header & View Options Toolbar */}
-            <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
-              <div className="flex items-center gap-2">
-                {/* Filter Toggle Button */}
+            {/* Section Header & Apple Segmented View Switcher */}
+            <div className="flex items-center justify-between gap-2 mb-4 flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 sm:mx-0 sm:px-0 py-0.5">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   id="filter-toggle-btn"
                   type="button"
                   onClick={() => setShowFilters(!showFilters)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                    showFilters || selectedGenre || selectedPlatform || (tab === "towatch" && selectedPriorityFilter !== "all")
-                      ? "bg-amber-500/15 border-amber-500/50 text-amber-300 ring-1 ring-amber-500/30"
-                      : "bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+                  className={`flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-full text-xs font-medium border transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
+                    showFilters || selectedGenre || selectedPlatform || (tab === "towatch" && selectedPriorityFilter !== "all") || (appMode === "gaming" && selectedPlayStatus !== "all")
+                      ? "bg-[var(--brand-soft)] border-[var(--brand-border)] text-[var(--brand-text)] font-semibold"
+                      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
                   }`}
-                  title="Filter by Priority, OTT & Genre"
+                  title={appMode === "gaming" ? "Filter by Priority, Status, Platform & Genre" : "Filter by Priority, OTT & Genre"}
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                   <span>Filters</span>
-                  {(selectedGenre || selectedPlatform || (tab === "towatch" && selectedPriorityFilter !== "all")) && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                  )}
                 </button>
 
-                {/* Batch Multi-Select Mode Button */}
                 <button
                   id="batch-mode-toggle-btn"
                   type="button"
@@ -2125,27 +2242,28 @@ export default function App() {
                       setIsBatchMode(true);
                     }
                   }}
-                  className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-0 px-2.5 sm:px-3 rounded-full text-xs font-medium border transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
                     isBatchMode
-                      ? "bg-amber-500 text-zinc-950 font-bold border-amber-400 shadow-xs"
-                      : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] font-semibold border-transparent shadow-sm"
+                      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
                   }`}
                   title="Batch manage items"
+                  aria-label="Select items"
                 >
-                  <CheckSquare className="w-3.5 h-3.5" />
+                  <CheckSquare className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Select</span>
                   {selectedMovieIds.length > 0 && (
-                    <span className="text-[10px] bg-zinc-950 text-amber-400 px-1.5 rounded-full font-bold">
+                    <span className="text-[10px] bg-black/15 px-1.5 rounded-full font-semibold tabular-nums">
                       {selectedMovieIds.length}
                     </span>
                   )}
                 </button>
               </div>
 
-              {/* View mode switcher available on both To Watch & Watched tabs */}
+              {/* Apple Segmented Control */}
               <div
                 id={`${tab}-view-switcher`}
-                className="flex items-center gap-0.5 bg-zinc-900 border border-zinc-800/80 p-0.5 rounded-xl"
+                className="flex items-center gap-0.5 bg-[var(--surface2)]/85 p-1 rounded-xl border border-[var(--border)] shrink-0"
               >
                 <button
                   type="button"
@@ -2155,14 +2273,15 @@ export default function App() {
                       ? handleSetToWatchViewMode("detailed")
                       : handleSetWatchedViewMode("detailed")
                   }
-                  className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "detailed"
-                      ? "bg-amber-500 text-zinc-950 font-bold shadow-xs"
-                      : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
+                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-3)] hover:text-[var(--text)]"
                   }`}
                   title="Detailed Cards"
+                  aria-label="Detailed Cards"
                 >
-                  <LayoutList className="w-3.5 h-3.5" />
+                  <LayoutList className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Detailed</span>
                 </button>
 
@@ -2174,14 +2293,15 @@ export default function App() {
                       ? handleSetToWatchViewMode("compact")
                       : handleSetWatchedViewMode("compact")
                   }
-                  className={`flex md:hidden items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                  className={`flex md:hidden items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "compact"
-                      ? "bg-amber-500 text-zinc-950 font-bold shadow-xs"
-                      : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
+                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-3)] hover:text-[var(--text)]"
                   }`}
                   title="Compact Cards (Mobile only)"
+                  aria-label="Compact Cards"
                 >
-                  <List className="w-3.5 h-3.5" />
+                  <List className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Compact</span>
                 </button>
 
@@ -2193,14 +2313,15 @@ export default function App() {
                       ? handleSetToWatchViewMode("grid")
                       : handleSetWatchedViewMode("grid")
                   }
-                  className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "grid"
-                      ? "bg-amber-500 text-zinc-950 font-bold shadow-xs"
-                      : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
+                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-3)] hover:text-[var(--text)]"
                   }`}
                   title="Poster Grid"
+                  aria-label="Poster Grid"
                 >
-                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Grid</span>
                 </button>
 
@@ -2212,14 +2333,15 @@ export default function App() {
                       ? handleSetToWatchViewMode("cards")
                       : handleSetWatchedViewMode("cards")
                   }
-                  className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "cards"
-                      ? "bg-amber-500 text-zinc-950 font-bold shadow-xs"
-                      : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
+                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-3)] hover:text-[var(--text)]"
                   }`}
-                  title="Card View (Small thumbnails only, no details)"
+                  title="Card View (Posters only)"
+                  aria-label="Card View"
                 >
-                  <Grid2X2 className="w-3.5 h-3.5" />
+                  <Grid2X2 className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Cards</span>
                 </button>
 
@@ -2228,74 +2350,77 @@ export default function App() {
                     type="button"
                     id="view-opt-timeline"
                     onClick={() => handleSetWatchedViewMode("timeline")}
-                    className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                    className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       watchedViewMode === "timeline"
-                        ? "bg-amber-500 text-zinc-950 font-bold shadow-xs"
-                        : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
+                        ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                        : "text-[var(--text-3)] hover:text-[var(--text)]"
                     }`}
                     title="Timeline View"
+                    aria-label="Timeline View"
                   >
-                    <CalendarDays className="w-3.5 h-3.5" />
+                    <CalendarDays className="w-3.5 h-3.5 shrink-0" />
                     <span className="hidden sm:inline">Timeline</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Active Filter Chips / Reset Bar if filters are on */}
+            {/* Active Filter Reset Bar */}
             {(selectedGenre ||
               selectedPlatform ||
               (tab === "towatch" && selectedPriorityFilter !== "all") ||
+              (appMode === "gaming" && selectedPlayStatus !== "all") ||
               (tab === "watched" && watchedCategory !== "all")) && (
-              <div id="active-filter-chips" className="flex items-center gap-1.5 flex-wrap mb-3 px-1">
-                <span className="text-[11px] text-zinc-500 font-medium">Active Filters:</span>
+              <div id="active-filter-chips" className="flex items-center gap-1.5 flex-wrap mb-4 px-0.5 text-xs">
                 {tab === "towatch" && selectedPriorityFilter !== "all" && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                    <span>{PRIORITY_CONFIGS[selectedPriorityFilter].shortLabel}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPriorityFilter("all")}
-                      className="hover:text-white ml-0.5 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPriorityFilter("all")}
+                    className="inline-flex items-center gap-1.5 h-[28px] pl-3 pr-2 rounded-full text-[11px] font-medium bg-[var(--brand-soft)] text-[var(--brand-text)] cursor-pointer transition-colors hover:opacity-90 active:scale-95"
+                  >
+                    <span>{getPriorityLabel(selectedPriorityFilter, appMode)}</span>
+                    <X className="w-3 h-3 opacity-70" />
+                  </button>
+                )}
+                {appMode === "gaming" && selectedPlayStatus !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlayStatus("all")}
+                    className="inline-flex items-center gap-1.5 h-[28px] pl-3 pr-2 rounded-full text-[11px] font-medium bg-[var(--brand-soft)] text-[var(--brand-text)] cursor-pointer capitalize transition-colors hover:opacity-90 active:scale-95"
+                  >
+                    <span>{selectedPlayStatus}</span>
+                    <X className="w-3 h-3 opacity-70" />
+                  </button>
                 )}
                 {tab === "watched" && watchedCategory !== "all" && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                    <span>Type: {watchedCategory.charAt(0).toUpperCase() + watchedCategory.slice(1)}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleSetWatchedCategory("all")}
-                      className="hover:text-white ml-0.5 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSetWatchedCategory("all")}
+                    className="inline-flex items-center gap-1.5 h-[28px] pl-3 pr-2 rounded-full text-[11px] font-medium bg-[var(--brand-soft)] text-[var(--brand-text)] cursor-pointer transition-colors hover:opacity-90 active:scale-95"
+                  >
+                    <span>{watchedCategory.charAt(0).toUpperCase() + watchedCategory.slice(1)}</span>
+                    <X className="w-3 h-3 opacity-70" />
+                  </button>
                 )}
                 {selectedPlatform && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-zinc-800 text-zinc-200 border border-zinc-700/60">
-                    <span>OTT: {selectedPlatform}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPlatform(null)}
-                      className="hover:text-white ml-0.5 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlatform(null)}
+                    className="inline-flex items-center gap-1.5 h-[28px] pl-3 pr-2 rounded-full text-[11px] font-medium bg-[var(--surface2)] text-[var(--text)] cursor-pointer transition-colors hover:opacity-90 active:scale-95"
+                  >
+                    <span>{selectedPlatform}</span>
+                    <X className="w-3 h-3 opacity-60" />
+                  </button>
                 )}
                 {selectedGenre && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-zinc-800 text-zinc-200 border border-zinc-700/60">
-                    <span>Genre: {selectedGenre}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedGenre(null)}
-                      className="hover:text-white ml-0.5 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGenre(null)}
+                    className="inline-flex items-center gap-1.5 h-[28px] pl-3 pr-2 rounded-full text-[11px] font-medium bg-[var(--surface2)] text-[var(--text)] cursor-pointer transition-colors hover:opacity-90 active:scale-95"
+                  >
+                    <span>{selectedGenre}</span>
+                    <X className="w-3 h-3 opacity-60" />
+                  </button>
                 )}
                 <button
                   type="button"
@@ -2303,161 +2428,152 @@ export default function App() {
                     setSelectedGenre(null);
                     setSelectedPlatform(null);
                     setSelectedPriorityFilter("all");
+                    setSelectedPlayStatus("all");
                     handleSetWatchedCategory("all");
                   }}
-                  className="text-xs text-amber-400 hover:text-amber-300 underline font-medium ml-1 cursor-pointer"
+                  className="text-[11px] text-[var(--text-3)] hover:text-[var(--text)] font-medium ml-1 cursor-pointer px-1.5 py-1 transition-colors"
                 >
-                  Clear all
+                  Clear
                 </button>
               </div>
             )}
 
-        {/* Main Movie List or Timeline or Collections View */}
-        {loading ? (
-          <div className="flex flex-col items-center justify-center py-20 gap-3 text-amber-500">
-            <Loader2 className="w-8 h-8 animate-spin" />
-            <p className="text-sm text-zinc-400">Loading your watchlist...</p>
-          </div>
-        ) : tab === "watched" && watchedViewMode === "timeline" ? (
-          <WatchedTimelineView
-            items={displayWatched}
-            timelinePeriod={timelinePeriod}
-            onPeriodChange={handleSetTimelinePeriod}
-            onItemClick={(item) => setDetailMovie(item)}
-            onRateClick={(item, rating) => handleOpenWatchedModal(item, rating)}
-            onDeleteClick={handleDelete}
-            onMoveToWatchlistClick={handleMoveToWatchlist}
-            onUpdateWatchedDate={handleUpdateWatchedDate}
-            onOpenTvDrawer={(item) => setActiveTvDrawerMovie({ ...item, media_type: "tv" })}
-            tvProgressMap={tvProgressMap}
-            appMode={appMode}
-          />
-        ) : (tab === "towatch" ? displayMovies : displayWatched).length === 0 ? (
-          <div
-            id="empty-state"
-            className="w-full py-16 flex flex-col items-center justify-center text-center px-4"
-          >
-            <div className="w-16 h-16 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center mb-4 text-zinc-600">
-              {appMode === "gaming" ? (
-                <Gamepad2 className="w-8 h-8" />
-              ) : (
-                <Film className="w-8 h-8" />
-              )}
-            </div>
-            <h3 className="text-base font-semibold text-zinc-300 mb-1">
-              {selectedGenre || selectedPlatform
-                ? "No matching titles found"
-                : tab === "towatch"
-                ? appMode === "gaming"
-                  ? "Your game backlog is empty"
-                  : "Your watchlist is empty"
-                : appMode === "gaming"
-                ? "No played games yet"
-                : watchedCategory === "movies"
-                ? "No watched movies yet"
-                : watchedCategory === "series"
-                ? "No watched series yet"
-                : watchedCategory === "anime"
-                ? "No watched animes yet"
-                : "No watched titles yet"}
-            </h3>
-            <p className="text-xs text-zinc-500 max-w-sm mb-4">
-              {selectedGenre || selectedPlatform
-                ? "Try adjusting or resetting your active filters above."
-                : tab === "towatch"
-                ? appMode === "gaming"
-                  ? "Search for any video game above to build your personal gaming bucklist."
-                  : "Search for any movie or TV show above to build your personal bucket list."
-                : appMode === "gaming"
-                ? "When you finish playing a game, tap 'Mark as Played' to review and rate it!"
-                : watchedCategory === "movies"
-                ? "Movies you mark as watched will be organized here."
-                : watchedCategory === "series"
-                ? "TV shows & series you mark as watched will appear here."
-                : watchedCategory === "anime"
-                ? "Anime series & films you mark as watched will appear here."
-                : "When you finish watching a title, tap 'Mark as Watched' to review and rate it!"}
-            </p>
-
-            {selectedGenre || selectedPlatform ? (
-              <button
-                id="empty-state-reset-filters-btn"
-                type="button"
-                onClick={() => {
-                  setSelectedGenre(null);
-                  setSelectedPlatform(null);
-                }}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs rounded-xl shadow-md transition-colors cursor-pointer"
+            {/* Main Movie List or Timeline */}
+            {loading ? (
+              <div className="flex flex-col items-center justify-center py-20 gap-3 text-[var(--brand-text)]">
+                <Loader2 className="w-7 h-7 animate-spin" />
+                <p className="text-sm text-[var(--text-3)]">Loading your watchlist...</p>
+              </div>
+            ) : tab === "watched" && watchedViewMode === "timeline" ? (
+              <WatchedTimelineView
+                items={displayWatched}
+                timelinePeriod={timelinePeriod}
+                onPeriodChange={handleSetTimelinePeriod}
+                onItemClick={(item) => setDetailMovie(item)}
+                onRateClick={(item, rating) => handleOpenWatchedModal(item, rating)}
+                onDeleteClick={handleDelete}
+                onMoveToWatchlistClick={handleMoveToWatchlist}
+                onUpdateWatchedDate={handleUpdateWatchedDate}
+                onOpenTvDrawer={(item) => setActiveTvDrawerMovie({ ...item, media_type: "tv" })}
+                tvProgressMap={tvProgressMap}
+                appMode={appMode}
+              />
+            ) : (tab === "towatch" ? displayMovies : displayWatched).length === 0 ? (
+              <div
+                id="empty-state"
+                className="w-full py-20 flex flex-col items-center justify-center text-center px-4"
               >
-                Reset all filters
-              </button>
+                <div className="w-16 h-16 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow-xs)] flex items-center justify-center mb-4 text-[var(--brand-text)]">
+                  {appMode === "gaming" ? (
+                    <Gamepad2 className="w-8 h-8" />
+                  ) : (
+                    <Film className="w-8 h-8" />
+                  )}
+                </div>
+                <h3 className="text-base font-semibold tracking-tight text-[var(--text)] mb-1">
+                  {selectedGenre || selectedPlatform
+                    ? "No matching titles found"
+                    : tab === "towatch"
+                    ? appMode === "gaming"
+                      ? "Your game backlog is empty"
+                      : "Your watchlist is empty"
+                    : appMode === "gaming"
+                    ? "No played games yet"
+                    : watchedCategory === "movies"
+                    ? "No watched movies yet"
+                    : watchedCategory === "series"
+                    ? "No watched series yet"
+                    : watchedCategory === "anime"
+                    ? "No watched anime yet"
+                    : "No watched titles yet"}
+                </h3>
+                <p className="text-sm text-[var(--text-3)] max-w-sm mb-5 leading-relaxed">
+                  {selectedGenre || selectedPlatform
+                    ? "Try adjusting or resetting your active filters."
+                    : tab === "towatch"
+                    ? appMode === "gaming"
+                      ? "Search for any video game to start building your gaming backlog."
+                      : "Search for any movie or TV series to start your watchlist."
+                    : appMode === "gaming"
+                    ? "Mark a game as Played to save your rating and finish date."
+                    : "Mark a title as Watched to log your rating and date."}
+                </p>
+
+                {selectedGenre || selectedPlatform ? (
+                  <button
+                    id="empty-state-reset-filters-btn"
+                    type="button"
+                    onClick={() => {
+                      setSelectedGenre(null);
+                      setSelectedPlatform(null);
+                    }}
+                    className="px-5 py-2.5 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs rounded-full shadow-[0_4px_14px_var(--brand-shadow)] transition-all active:scale-95 cursor-pointer"
+                  >
+                    Reset all filters
+                  </button>
+                ) : tab === "towatch" ? (
+                  <button
+                    id="empty-state-add-btn"
+                    type="button"
+                    onClick={() => setIsSearchDrawerOpen(true)}
+                    className="px-5 py-2.5 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs rounded-full shadow-[0_4px_14px_var(--brand-shadow)] transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                    <span>{appMode === "gaming" ? "Add your first game" : "Add your first title"}</span>
+                  </button>
+                ) : null}
+              </div>
             ) : tab === "towatch" ? (
-              <button
-                id="empty-state-add-btn"
-                type="button"
-                onClick={() => setIsSearchDrawerOpen(true)}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs rounded-xl shadow-md transition-colors cursor-pointer flex items-center gap-1.5"
+              <div id="movie-priority-sections" className="space-y-7 sm:space-y-9">
+                {toWatchGroupedByPriority.map((group) => {
+                  const effectiveMode = toWatchViewMode === "compact" && isDesktop ? "detailed" : toWatchViewMode;
+                  const gridClass =
+                    effectiveMode === "detailed"
+                      ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+                      : effectiveMode === "compact"
+                      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"
+                      : effectiveMode === "cards"
+                      ? "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5 sm:gap-3"
+                      : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4";
+
+                  return (
+                    <section key={group.level} className="space-y-3">
+                      <div className="flex items-baseline gap-2">
+                        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+                          {getPriorityLabel(group.level, appMode)}
+                        </h3>
+                        <span className="text-xs font-medium text-[var(--text-3)] tabular-nums">
+                          {group.items.length}
+                        </span>
+                      </div>
+
+                      <div className={`grid ${gridClass}`}>
+                        {group.items.map(renderMovieCard)}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                id="movie-grid"
+                className={`grid ${
+                  (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "detailed"
+                    ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+                    : (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "compact"
+                    ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"
+                    : (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "cards"
+                    ? "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5 sm:gap-3"
+                    : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4"
+                }`}
               >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>{appMode === "gaming" ? "Add your first game" : "Add your first title"}</span>
-              </button>
-            ) : null}
-          </div>
-        ) : tab === "towatch" ? (
-          <div id="movie-priority-sections" className="space-y-6 sm:space-y-8">
-            {toWatchGroupedByPriority.map((group) => {
-              const effectiveMode = toWatchViewMode === "compact" && isDesktop ? "detailed" : toWatchViewMode;
-              const gridClass =
-                effectiveMode === "detailed"
-                  ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5"
-                  : effectiveMode === "compact"
-                  ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-3.5"
-                  : effectiveMode === "cards"
-                  ? "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2 sm:gap-3"
-                  : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4";
-
-              return (
-                <section key={group.level} className="space-y-3">
-                  {/* Priority Section Header - Clean, borderless minimalist aesthetic */}
-                  <div className="flex items-center justify-between pb-1 pt-1">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-xs sm:text-sm font-bold text-zinc-200 uppercase tracking-wider">
-                        {group.config.label}
-                      </h3>
-                      <span className="text-[11px] font-semibold text-zinc-400 bg-zinc-900 border border-zinc-800/80 px-2 py-0.5 rounded-full">
-                        {group.items.length}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Items Grid */}
-                  <div className={`grid gap-3 sm:gap-4 ${gridClass}`}>
-                    {group.items.map(renderMovieCard)}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        ) : (
-          <div
-            id="movie-grid"
-            className={`grid gap-3 sm:gap-4 ${
-              (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "detailed"
-                ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5"
-                : (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "compact"
-                ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-3.5"
-                : (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "cards"
-                ? "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2 sm:gap-3"
-                : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4"
-            }`}
-          >
-            {displayWatched.map(renderMovieCard)}
-          </div>
-        )}
+                {displayWatched.map(renderMovieCard)}
+              </div>
+            )}
           </>
         )}
 
-        {/* Floating Bottom Nav or Batch Management Bar */}
+        {/* Apple Floating Glass Tab Bar or Batch Management Bar */}
         {isBatchMode ? (
           <BatchManagementBar
             selectedIds={selectedMovieIds}
@@ -2482,16 +2598,16 @@ export default function App() {
             appMode={appMode}
           />
         ) : (
-          <div id="floating-navigation" className="fixed bottom-4 sm:bottom-6 left-0 right-0 flex justify-center px-4 z-40 pointer-events-none pb-[env(safe-area-inset-bottom,0px)]">
-            <div className="flex items-center gap-1 bg-zinc-900/95 backdrop-blur-md border border-zinc-800 p-1.5 rounded-2xl shadow-2xl max-w-md w-full pointer-events-auto">
+          <div id="floating-navigation" className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-6 left-0 right-0 flex justify-center px-4 z-40 pointer-events-none">
+            <div className="flex items-center gap-1 apple-glass-strong border border-[var(--border)] p-1.5 rounded-full shadow-[var(--shadow-bar)] max-w-md w-full pointer-events-auto">
               <button
                 id="nav-tab-towatch"
                 type="button"
                 onClick={() => setTab("towatch")}
-                className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                className={`flex-1 min-h-[46px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2.5 px-2.5 sm:px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
                   tab === "towatch"
-                    ? "bg-zinc-100 text-zinc-950 shadow-md font-bold"
-                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50"
+                    ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-sm"
+                    : "text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/60"
                 }`}
               >
                 {appMode === "gaming" ? (
@@ -2499,7 +2615,7 @@ export default function App() {
                 ) : (
                   <Film className="w-4 h-4 shrink-0" />
                 )}
-                <span className="truncate">
+                <span className="truncate tabular-nums">
                   {appMode === "gaming" ? `To Play (${movies.length})` : `To Watch (${movies.length})`}
                 </span>
               </button>
@@ -2508,111 +2624,88 @@ export default function App() {
                 id="nav-tab-watched"
                 type="button"
                 onClick={() => setTab("watched")}
-                className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                className={`flex-1 min-h-[46px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2.5 px-2.5 sm:px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
                   tab === "watched"
-                    ? "bg-zinc-100 text-zinc-950 shadow-md font-bold"
-                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50"
+                    ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-sm"
+                    : "text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/60"
                 }`}
               >
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span className="truncate">
+                <span className="truncate tabular-nums">
                   {appMode === "gaming" ? `Played (${watched.length})` : `Watched (${watched.length})`}
                 </span>
               </button>
-
-              {blendEnabled && (
-                <button
-                  id="nav-tab-blend"
-                  type="button"
-                  onClick={() => setTab("blend")}
-                  className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer relative ${
-                    tab === "blend"
-                      ? "bg-amber-500 text-zinc-950 shadow-md font-bold"
-                      : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50"
-                  }`}
-                >
-                  <Users className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Blend</span>
-                  <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold uppercase ${
-                    tab === "blend" ? "bg-zinc-950 text-amber-400 font-mono" : "bg-amber-500/20 text-amber-400 font-mono"
-                  }`}>
-                    ✨
-                  </span>
-                </button>
-              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Movie & TV Details Bottom Drawer */}
+      {/* Movie & TV Details Apple Sheet */}
       {detailMovie && (() => {
         const isDetailInWatched = watched.find((m) => m.tmdb_id === detailMovie.tmdb_id);
         const isDetailInWatchlist = movies.find((m) => m.tmdb_id === detailMovie.tmdb_id);
+        const detailFallback =
+          appMode === "gaming" || detailMovie.media_type === "game"
+            ? "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%2318231c'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%2330d158' fill-opacity='0.14'/%3E%3C/svg%3E"
+            : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%231c1c1e'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%23f5c518' fill-opacity='0.14'/%3E%3C/svg%3E";
 
         return (
           <div
             id="detail-modal-backdrop"
-            className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[70] flex flex-col justify-end sm:justify-center sm:items-center sm:p-4 md:p-6 transition-opacity duration-200"
+            className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-sm z-[70] flex flex-col justify-end sm:justify-center sm:items-center sm:p-4 md:p-6 transition-opacity duration-200"
             onClick={() => setDetailMovie(null)}
           >
             <div
               id="detail-modal"
-              className="w-full max-w-xl md:max-w-2xl lg:max-w-3xl mx-auto bg-zinc-950 border-t sm:border border-zinc-800/80 rounded-t-3xl sm:rounded-3xl max-h-[90vh] h-[90vh] sm:h-auto sm:max-h-[85vh] flex flex-col shadow-2xl overflow-hidden relative animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-300"
+              className="w-full max-w-xl md:max-w-2xl lg:max-w-3xl mx-auto bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-3xl max-h-[92dvh] h-[92dvh] sm:h-auto sm:max-h-[85dvh] flex flex-col shadow-[var(--shadow-lg)] overflow-hidden relative animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-250"
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Scrollable Drawer Content */}
-              <div className="flex-1 overflow-y-auto relative">
-                {/* Backdrop Header - Fully seamlessly blended from top to bottom */}
+              <div className="flex-1 overflow-y-auto overscroll-contain relative">
                 {detailExtra?.backdropPath && (
-                  <div className="relative h-44 sm:h-56 w-full overflow-hidden bg-zinc-950 shrink-0">
+                  <div className="relative h-44 sm:h-56 w-full overflow-hidden bg-[var(--surface2)] shrink-0">
                     <img
                       src={getBackdropUrl(detailExtra.backdropPath) || ""}
                       alt={detailMovie.title}
-                      className="w-full h-full object-cover opacity-75"
+                      className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
                     />
-                    {/* Seamless Multi-Stop Gradients: blends top rounded edge, sides, and bottom seamlessly into zinc-950 */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/60 to-zinc-950/30" />
-                    <div className="absolute inset-0 bg-gradient-to-b from-zinc-950/70 via-transparent to-zinc-950" />
+                    <div
+                      className="absolute inset-0"
+                      style={{
+                        background:
+                          "linear-gradient(to top, var(--surface) 4%, color-mix(in srgb, var(--surface) 55%, transparent) 45%, rgba(0,0,0,0.18) 100%)",
+                      }}
+                    />
                   </div>
                 )}
 
-                {/* Floating Top Drag Handle & Close Button Overlay */}
+                {/* Floating Drag Handle & Close Button */}
                 <div className="absolute top-0 inset-x-0 pt-2.5 pb-2 px-4 flex items-center justify-between pointer-events-none z-30">
-                  <div className="w-8" />
-                  <div className="w-12 h-1.5 bg-white/40 hover:bg-white/60 backdrop-blur-md rounded-full pointer-events-auto cursor-pointer transition-colors shadow-sm" />
+                  <div className="w-10" />
+                  <div className="w-10 h-1 bg-white/60 rounded-full pointer-events-auto shadow-sm sm:hidden" />
                   <button
                     id="close-detail-modal-btn"
                     type="button"
                     onClick={() => setDetailMovie(null)}
-                    className="p-1.5 rounded-full bg-zinc-950/80 hover:bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-700/60 backdrop-blur-md transition-colors pointer-events-auto shadow-md"
+                    className="w-10 h-10 rounded-full flex items-center justify-center bg-black/50 hover:bg-black/70 text-white backdrop-blur-md transition-colors pointer-events-auto cursor-pointer active:scale-95"
+                    aria-label="Close details"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className={`p-4 sm:p-6 ${detailExtra?.backdropPath ? "-mt-16 sm:-mt-20 relative z-10" : "pt-8 relative z-10"}`}>
-                  {/* Header Info */}
-                  <div className="flex gap-3.5 sm:gap-4 items-start mb-4">
+                <div className={`p-5 sm:p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] ${detailExtra?.backdropPath ? "-mt-16 sm:-mt-20 relative z-10" : "pt-14 relative z-10"}`}>
+                  <div className="flex gap-4 items-start mb-5">
                     <img
-                      src={
-                        getPosterUrl(detailMovie.poster_path) ||
-                        (appMode === "gaming" || detailMovie.media_type === "game"
-                          ? "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=300&auto=format&fit=crop&q=60"
-                          : "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=300&auto=format&fit=crop&q=60")
-                      }
+                      src={getPosterUrl(detailMovie.poster_path) || detailFallback}
                       alt={detailMovie.title}
-                      className="w-18 sm:w-24 h-26 sm:h-36 object-cover rounded-xl bg-zinc-800 shadow-xl border border-zinc-800 shrink-0"
+                      className="w-20 sm:w-26 aspect-[2/3] object-cover rounded-2xl bg-[var(--surface2)] shadow-[var(--shadow)] border border-[var(--border)] shrink-0"
                       referrerPolicy="no-referrer"
                       onError={(e) => {
                         const target = e.currentTarget;
                         if (!target.dataset.failed) {
                           target.dataset.failed = "true";
-                          target.src =
-                            appMode === "gaming" || detailMovie.media_type === "game"
-                              ? "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=300&auto=format&fit=crop&q=60"
-                              : "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=300&auto=format&fit=crop&q=60";
+                          target.src = detailFallback;
                         }
                       }}
                     />
@@ -2621,129 +2714,163 @@ export default function App() {
                         const isDetailGame = appMode === "gaming" || detailMovie.media_type === "game";
                         return (
                           <>
-                            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                              {isDetailGame ? (
-                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-md bg-gradient-to-r from-emerald-500/15 to-teal-500/10 text-emerald-300 border border-emerald-500/35 flex items-center gap-1 shadow-2xs">
-                                  <Gamepad2 className="w-3 h-3 text-emerald-400" />
-                                  <span>Video Game</span>
-                                </span>
-                              ) : isItemAnime(detailMovie) ? (
-                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-md bg-gradient-to-r from-purple-500/15 to-pink-500/10 text-purple-200 border border-purple-400/35 flex items-center gap-1 shadow-2xs">
-                                  <Sparkles className="w-3 h-3 text-purple-300" />
-                                  <span>{isItemTv(detailMovie) ? "Anime Series" : "Anime Movie"}</span>
-                                </span>
-                              ) : isItemTv(detailMovie) ? (
-                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-md bg-gradient-to-r from-blue-500/15 to-indigo-500/10 text-blue-200 border border-blue-400/35 flex items-center gap-1 shadow-2xs">
-                                  <Tv className="w-3 h-3 text-blue-300" />
-                                  <span>TV Series</span>
-                                </span>
-                              ) : (
-                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-md bg-gradient-to-r from-zinc-800/80 to-zinc-850/80 text-zinc-200 border border-zinc-700/60 flex items-center gap-1 shadow-2xs">
-                                  <Film className="w-3 h-3 text-zinc-400" />
-                                  <span>Movie</span>
-                                </span>
-                              )}
+                            <div className="flex items-center gap-1.5 mb-1.5 flex-wrap text-xs text-[var(--text-3)]">
+                              <span className={isDetailGame ? "text-[var(--brand-text)] font-medium" : "font-medium"}>
+                                {isDetailGame
+                                  ? "Video Game"
+                                  : isItemAnime(detailMovie)
+                                  ? isItemTv(detailMovie) ? "Anime Series" : "Anime Film"
+                                  : isItemTv(detailMovie)
+                                  ? "TV Series"
+                                  : "Movie"}
+                              </span>
                               {detailMovie.release_year && (
-                                <span className="text-xs text-zinc-400 font-medium">
-                                  {detailMovie.release_year}
-                                </span>
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="tabular-nums">{detailMovie.release_year}</span>
+                                </>
                               )}
                               {detailExtra?.runtime && (
-                                <span className="text-xs text-zinc-400 font-medium">
-                                  • {detailExtra.runtime}
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{detailExtra.runtime}</span>
+                                </>
+                              )}
+                            </div>
+
+                            <h2 className="text-lg sm:text-2xl font-bold tracking-[-0.025em] text-[var(--text)] leading-tight">
+                              {detailMovie.title}
+                            </h2>
+
+                            <div className="flex items-center gap-2 mt-1.5 flex-wrap tabular-nums">
+                              {detailExtra?.voteAverage && detailExtra.voteAverage > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                  <Star className="w-4 h-4 text-[var(--brand)] fill-[var(--brand)]" />
+                                  <span className="text-xs font-semibold text-[var(--brand-text)]">
+                                    {detailExtra.voteAverage} / 10
+                                  </span>
+                                  {detailExtra.voteCount && (
+                                    <span className="text-xs text-[var(--text-3)]">
+                                      ({detailExtra.voteCount.toLocaleString()} votes)
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {isDetailGame && (detailExtra?.metacritic || detailMovie.metacritic) && (
+                                <span
+                                  className={`inline-flex items-center h-[22px] px-2.5 rounded-full text-[11px] font-semibold tabular-nums leading-none ${
+                                    (detailExtra?.metacritic || detailMovie.metacritic || 0) >= 85
+                                      ? "bg-emerald-500/[0.11] dark:bg-emerald-400/[0.13] text-emerald-700 dark:text-emerald-300"
+                                      : (detailExtra?.metacritic || detailMovie.metacritic || 0) >= 75
+                                      ? "bg-amber-500/[0.11] dark:bg-amber-400/[0.13] text-amber-800 dark:text-amber-300"
+                                      : "bg-[var(--surface2)] text-[var(--text-2)]"
+                                  }`}
+                                >
+                                  {detailExtra?.metacritic || detailMovie.metacritic} Meta
+                                </span>
+                              )}
+                              {isDetailGame && detailExtra?.esrbRating && (
+                                <span className="inline-flex items-center h-[22px] px-2.5 rounded-full text-[10.5px] font-medium bg-[var(--surface2)] text-[var(--text-2)] leading-none">
+                                  {detailExtra.esrbRating}
                                 </span>
                               )}
                             </div>
 
-                            <h2 className="text-base sm:text-xl font-bold text-zinc-100 leading-tight">
-                              {detailMovie.title}
-                            </h2>
-
-                            {/* Rating */}
-                            {detailExtra?.voteAverage && detailExtra.voteAverage > 0 && (
-                              <div className="flex items-center gap-1.5 mt-1.5">
-                                <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-                                <span className="text-xs font-bold text-amber-400">
-                                  {detailExtra.voteAverage} / 10
-                                </span>
-                                {detailExtra.voteCount && (
-                                  <span className="text-[11px] text-zinc-500">
-                                    ({detailExtra.voteCount.toLocaleString()} votes)
-                                  </span>
-                                )}
-                              </div>
-                            )}
-
-                            {/* Dynamic Action Buttons based on item's state */}
                             {isDetailInWatched ? (
-                              <div className="flex items-center gap-2 mt-2 flex-wrap">
-                                <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold">
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>
-                                    {isDetailGame ? "Played" : "Watched"} {isDetailInWatched.rating ? `(${isDetailInWatched.rating}★)` : ""}
-                                    {isDetailInWatched.watched_date ? ` • ${isDetailInWatched.watched_date}` : ""}
+                              <div className="flex items-center gap-2 mt-3 flex-wrap">
+                                <div className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full bg-emerald-500/[0.13] dark:bg-emerald-400/[0.18] ring-1 ring-inset ring-emerald-600/20 dark:ring-emerald-400/25 text-emerald-700 dark:text-emerald-200 text-xs font-semibold leading-none">
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="tabular-nums">
+                                    {isDetailGame ? "Played" : "Watched"} {isDetailInWatched.rating ? `· ${isDetailInWatched.rating}★` : ""}
                                   </span>
                                 </div>
+                                {isDetailInWatched.watched_date && (
+                                  <span className="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-full bg-[var(--surface2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08] text-[var(--text-2)] text-xs font-medium tabular-nums leading-none">
+                                    <Calendar className="w-3 h-3 text-[var(--brand-text)] shrink-0" />
+                                    <span>{formatHumanDate(isDetailInWatched.watched_date, { short: false })}</span>
+                                  </span>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5);
-                                  }}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-0.5 rounded-md border border-amber-500/25 transition-colors cursor-pointer"
+                                  onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
+                                  className="inline-flex items-center gap-1 h-[26px] text-xs font-semibold text-[var(--brand-text)] bg-[var(--brand-soft)] hover:brightness-95 px-2.5 rounded-full transition-all cursor-pointer leading-none"
                                 >
                                   <Edit3 className="w-3 h-3" />
                                   <span>Edit Rating</span>
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    handleMoveToWatchlist(isDetailInWatched);
-                                  }}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 bg-zinc-800/80 hover:bg-zinc-700 px-2 py-0.5 rounded-md border border-zinc-700 transition-colors cursor-pointer"
-                                  title={isDetailGame ? "Unmark played and move back to Backlog" : "Unmark watched and move back to To Watch"}
+                                  onClick={() => handleMoveToWatchlist(isDetailInWatched)}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-2)] bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                                  title={isDetailGame ? "Move back to Backlog" : "Move back to To Watch"}
                                 >
                                   <Bookmark className="w-3 h-3" />
                                   <span>{isDetailGame ? "Undo Played" : "Undo Watched"}</span>
                                 </button>
                               </div>
                             ) : isDetailInWatchlist ? (
-                              <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+                              <div className="mt-3 flex items-center gap-2 flex-wrap">
                                 {!isItemTv(detailMovie) && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      handleOpenWatchedModal(isDetailInWatchlist, 5);
-                                    }}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-300 hover:from-amber-300 hover:to-yellow-200 text-zinc-950 font-bold text-xs transition-all shadow-sm shadow-amber-500/20 active:scale-95 cursor-pointer"
+                                    onClick={() => handleOpenWatchedModal(isDetailInWatchlist, 5)}
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs transition-all shadow-[0_3px_12px_var(--brand-shadow)] active:scale-95 cursor-pointer"
                                   >
                                     <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                                     <span>{isDetailGame ? "Mark as Played" : "Mark as Watched"}</span>
                                   </button>
                                 )}
                                 <PriorityBadge
-                                  priority={isDetailInWatchlist.priority || "normal"}
-                                  size="sm"
+                                  priority={isDetailInWatchlist.priority || "wanna_see"}
+                                  size="md"
                                   interactive={true}
                                   showDropdownArrow={true}
                                   appMode={appMode}
                                   onSelectPriority={(lvl) => handleUpdatePriority(isDetailInWatchlist, lvl)}
-                                  className="px-2.5 py-1.5 rounded-xl cursor-pointer"
+                                  className="rounded-full"
                                 />
+                                {isDetailGame && (
+                                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--surface2)]/85 border border-[var(--border)]">
+                                    {(
+                                      [
+                                        { id: "backlog", label: "Backlog" },
+                                        { id: "playing", label: "Playing" },
+                                        { id: "dropped", label: "Dropped" },
+                                      ] as const
+                                    ).map((st) => {
+                                      const currentSt = isDetailInWatchlist.play_status || "backlog";
+                                      const isAct = currentSt === st.id;
+                                      return (
+                                        <button
+                                          key={st.id}
+                                          type="button"
+                                          onClick={() => handleUpdateGameStatus(isDetailInWatchlist, st.id)}
+                                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                                            isAct
+                                              ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs"
+                                              : "text-[var(--text-2)] hover:text-[var(--text)]"
+                                          }`}
+                                        >
+                                          {st.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
                                     handleDelete(isDetailInWatchlist.id);
                                     setDetailMovie(null);
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400 border border-zinc-800 hover:border-rose-500/30 text-xs font-semibold transition-colors cursor-pointer"
-                                  title={isDetailGame ? "Remove from Backlog" : "Remove from Watchlist"}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--surface2)]/70 hover:bg-rose-500/15 text-[var(--text-2)] hover:text-rose-500 text-xs font-medium transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>Remove</span>
                                 </button>
                               </div>
                             ) : (
-                              <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+                              <div className="mt-3 flex items-center gap-2 flex-wrap">
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -2752,14 +2879,14 @@ export default function App() {
                                       title: detailMovie.title,
                                       poster_path: detailMovie.poster_path,
                                       release_year: detailMovie.release_year,
-                                      media_type: isItemTv(detailMovie) ? "tv" : "movie",
+                                      media_type: isItemTv(detailMovie) ? "tv" : isDetailGame ? "game" : "movie",
                                       genres: detailMovie.genres || [],
                                       platforms: detailMovie.platforms || [],
                                       overview: "overview" in detailMovie ? detailMovie.overview : detailExtra?.overview || "",
                                     };
                                     await handleToggleWatchlist(itemAsSearch);
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-300 hover:from-amber-300 hover:to-yellow-200 text-zinc-950 font-bold text-xs transition-all shadow-sm shadow-amber-500/20 cursor-pointer active:scale-95"
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs transition-all shadow-[0_3px_12px_var(--brand-shadow)] cursor-pointer active:scale-95"
                                 >
                                   <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                                   <span>{isDetailGame ? "To Backlog" : "To Watch"}</span>
@@ -2772,16 +2899,16 @@ export default function App() {
                                       title: detailMovie.title,
                                       poster_path: detailMovie.poster_path,
                                       release_year: detailMovie.release_year,
-                                      media_type: isItemTv(detailMovie) ? "tv" : "movie",
+                                      media_type: isItemTv(detailMovie) ? "tv" : isDetailGame ? "game" : "movie",
                                       genres: detailMovie.genres || [],
                                       platforms: detailMovie.platforms || [],
                                       overview: "overview" in detailMovie ? detailMovie.overview : detailExtra?.overview || "",
                                     };
                                     handleToggleWatched(itemAsSearch);
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 hover:text-white border border-zinc-800 text-xs font-semibold transition-all cursor-pointer active:scale-95"
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--surface2)]/80 hover:bg-[var(--surface2)] text-[var(--text)] text-xs font-semibold transition-all cursor-pointer active:scale-95"
                                 >
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                                   <span>{isDetailGame ? "Mark Played" : "Mark Watched"}</span>
                                 </button>
                               </div>
@@ -2790,7 +2917,6 @@ export default function App() {
                         );
                       })()}
 
-                      {/* Open TV Seasons & Episode Drawer button */}
                       {isItemTv(detailMovie) && (
                         <button
                           id="detail-open-episode-drawer-btn"
@@ -2800,100 +2926,87 @@ export default function App() {
                             setDetailMovie(null);
                             setActiveTvDrawerMovie(target);
                           }}
-                          className="mt-2.5 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/15 to-yellow-500/10 hover:from-amber-500/25 hover:to-yellow-500/20 text-amber-200 border border-amber-500/30 text-xs font-semibold transition-colors active:scale-98 shadow-sm"
+                          className="mt-2.5 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[var(--brand-soft)] text-[var(--brand-text)] border border-[var(--brand-border)] text-xs font-semibold transition-colors active:scale-95 cursor-pointer"
                         >
-                          <Tv className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Track Seasons & Episodes Drawer →</span>
+                          <Tv className="w-3.5 h-3.5" />
+                          <span>Track Seasons & Episodes</span>
                         </button>
                       )}
                     </div>
                   </div>
 
                 {detailExtraLoading ? (
-                  <div className="flex items-center justify-center py-8 text-amber-500 gap-2">
+                  <div className="flex items-center justify-center py-10 text-[var(--brand-text)] gap-2">
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    <span className="text-xs text-zinc-400">Loading details...</span>
+                    <span className="text-xs text-[var(--text-3)]">Loading details...</span>
                   </div>
                 ) : (
-                  <div className="space-y-4 pr-1 pb-6">
-                    {/* Tagline */}
+                  <div className="space-y-5 pr-1 pb-6">
                     {detailExtra?.tagline && (
-                      <p className="text-xs text-amber-300 italic bg-amber-500/10 px-3 py-1.5 rounded-xl">
-                        "{detailExtra.tagline}"
+                      <p className="text-sm text-[var(--text-2)] italic leading-relaxed">
+                        “{detailExtra.tagline}”
                       </p>
                     )}
 
-                    {/* Synopsis */}
                     <div>
-                      <h4 className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider mb-1">
+                      <h4 className="text-xs font-semibold text-[var(--text-3)] mb-1.5">
                         Synopsis
                       </h4>
-                      <p className="text-xs text-zinc-300 leading-relaxed">
+                      <p className="text-sm text-[var(--text-2)] leading-relaxed">
                         {detailExtra?.overview ||
                           (detailMovie && "overview" in detailMovie ? detailMovie.overview : null) ||
                           "No synopsis available for this title."}
                       </p>
                     </div>
 
-                    {/* Director & Cast */}
                     {(detailExtra?.director || (detailExtra?.cast && detailExtra.cast.length > 0)) && (
-                      <div className="space-y-2">
+                      <div className="space-y-3 pt-1">
                         {detailExtra.director && (
                           <div>
-                            <h4 className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider mb-1">
-                              Director / Creator
+                            <h4 className="text-xs font-semibold text-[var(--text-3)] mb-1">
+                              {appMode === "gaming" || detailMovie.media_type === "game" ? "Developer" : "Director / Creator"}
                             </h4>
-                            <span className="inline-block text-xs text-zinc-200 bg-zinc-800/80 px-2.5 py-1 rounded-md">
-                              {detailExtra.director}
-                            </span>
+                            <p className="text-sm text-[var(--text)] font-medium">{detailExtra.director}</p>
                           </div>
                         )}
 
                         {detailExtra.cast && detailExtra.cast.length > 0 && (
                           <div>
-                            <h4 className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider mb-1">
-                              Cast
+                            <h4 className="text-xs font-semibold text-[var(--text-3)] mb-1">
+                              {appMode === "gaming" || detailMovie.media_type === "game" ? "Platforms" : "Cast"}
                             </h4>
-                            <div className="flex flex-wrap gap-1.5">
-                              {detailExtra.cast.map((actor) => (
-                                <span
-                                  key={actor}
-                                  className="text-[11px] text-zinc-300 bg-zinc-800/70 px-2 py-0.5 rounded-md"
-                                >
-                                  {actor}
-                                </span>
-                              ))}
-                            </div>
+                            <p className="text-sm text-[var(--text-2)] leading-relaxed">
+                              {detailExtra.cast.join(" · ")}
+                            </p>
                           </div>
                         )}
                       </div>
                     )}
 
-                    {/* Genres */}
                     {detailMovie.genres && detailMovie.genres.length > 0 && (
-                      <div>
-                        <h4 className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider mb-1.5">
+                      <div className="pt-1">
+                        <h4 className="text-xs font-semibold text-[var(--text-3)] mb-1">
                           Genres
                         </h4>
-                        <div className="flex flex-wrap gap-1.5">
-                          {detailMovie.genres.map((g) => (
-                            <span
-                              key={g}
-                              className="text-xs text-zinc-300 bg-zinc-800 px-2.5 py-1 rounded-lg border border-zinc-700/50"
-                            >
-                              {g}
-                            </span>
-                          ))}
-                        </div>
+                        <p className="text-sm text-[var(--text-2)]">
+                          {detailMovie.genres.join(" · ")}
+                        </p>
                       </div>
                     )}
 
-                    {/* Stream On Platforms */}
                     {detailMovie.platforms && detailMovie.platforms.length > 0 && (
-                      <div>
-                        <h4 className="text-[11px] font-bold text-amber-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                          <Tv className="w-3.5 h-3.5" />
-                          <span>Available to Stream On</span>
+                      <div className="pt-1">
+                        <h4 className="text-xs font-semibold text-[var(--brand-text)] mb-2 flex items-center gap-1.5">
+                          {appMode === "gaming" || detailMovie.media_type === "game" ? (
+                            <Gamepad2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <Tv className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {appMode === "gaming" || detailMovie.media_type === "game"
+                              ? "Available On"
+                              : "Available to Stream On"}
+                          </span>
                         </h4>
                         <div className="flex flex-wrap gap-2">
                           {detailMovie.platforms.map((p) => (
@@ -2903,7 +3016,38 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* Watch Official Trailer Button */}
+                    {(appMode === "gaming" || detailMovie.media_type === "game") && detailExtra?.stores && detailExtra.stores.length > 0 && (
+                      <div className="pt-1">
+                        <h4 className="text-xs font-semibold text-[var(--text-3)] mb-2">
+                          Stores
+                        </h4>
+                        <div className="flex flex-wrap gap-1.5">
+                          {detailExtra.stores.slice(0, 6).map((store) => (
+                            <span
+                              key={store}
+                              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--surface2)]/80 text-[var(--text-2)] border border-[var(--border)]"
+                            >
+                              {store}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {(appMode === "gaming" || detailMovie.media_type === "game") && detailExtra?.website && (
+                      <div className="pt-1">
+                        <a
+                          href={detailExtra.website}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-[var(--brand-soft)] hover:opacity-90 border border-[var(--brand-border)] text-[var(--brand-text)] text-xs font-semibold transition-all w-full"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          <span>Visit Official Game Website</span>
+                        </a>
+                      </div>
+                    )}
+
                     {detailExtra?.trailerKey && (
                       <div className="pt-2">
                         <a
@@ -2911,9 +3055,9 @@ export default function App() {
                           href={`https://www.youtube.com/watch?v=${detailExtra.trailerKey}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 border border-red-600/30 text-red-400 text-xs font-bold transition-colors w-full justify-center"
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-red-500/10 hover:bg-red-500/18 border border-red-500/25 text-red-600 dark:text-red-400 text-xs font-semibold transition-colors w-full justify-center"
                         >
-                          <PlayCircle className="w-4 h-4 text-red-500" />
+                          <PlayCircle className="w-4 h-4" />
                           <span>Watch Official Trailer on YouTube</span>
                         </a>
                       </div>
@@ -2931,20 +3075,20 @@ export default function App() {
       {genreModalOpen && (
         <div
           id="genre-modal-backdrop"
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/40 dark:bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           onClick={() => setGenreModalOpen(false)}
         >
           <div
             id="genre-modal"
-            className="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-sm w-full p-5 shadow-2xl relative max-h-[80vh] flex flex-col"
+            className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl max-w-sm w-full p-5 shadow-[var(--shadow-lg)] relative max-h-[80vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 mb-2">
-              <h3 className="text-sm font-bold text-zinc-100">Filter by Genre</h3>
+              <h3 className="text-sm font-semibold text-[var(--text)]">Filter by Genre</h3>
               <button
                 type="button"
                 onClick={() => setGenreModalOpen(false)}
-                className="text-zinc-500 hover:text-zinc-300 p-1"
+                className="w-7 h-7 rounded-full flex items-center justify-center bg-[var(--surface2)]/70 text-[var(--text-2)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2957,14 +3101,14 @@ export default function App() {
                   setSelectedGenre(null);
                   setGenreModalOpen(false);
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                   selectedGenre === null
-                    ? "bg-amber-500/15 text-amber-400 font-semibold border border-amber-500/30"
-                    : "text-zinc-300 hover:bg-zinc-800/60"
+                    ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold border border-[var(--brand-border)]"
+                    : "text-[var(--text-2)] hover:bg-[var(--surface2)]/60"
                 }`}
               >
                 <span>All Genres</span>
-                {selectedGenre === null && <Check className="w-4 h-4 text-amber-400" />}
+                {selectedGenre === null && <Check className="w-4 h-4" />}
               </button>
 
               {allGenres.map((g) => {
@@ -2977,14 +3121,14 @@ export default function App() {
                       setSelectedGenre(g);
                       setGenreModalOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                       isSelected
-                        ? "bg-amber-500/15 text-amber-400 font-semibold border border-amber-500/30"
-                        : "text-zinc-300 hover:bg-zinc-800/60"
+                        ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold border border-[var(--brand-border)]"
+                        : "text-[var(--text-2)] hover:bg-[var(--surface2)]/60"
                     }`}
                   >
                     <span>{g}</span>
-                    {isSelected && <Check className="w-4 h-4 text-amber-400" />}
+                    {isSelected && <Check className="w-4 h-4" />}
                   </button>
                 );
               })}
@@ -3027,34 +3171,37 @@ export default function App() {
         allGenres={allGenres}
         selectedGenre={selectedGenre}
         onSelectGenre={(genre) => setSelectedGenre(genre)}
+        selectedPlayStatus={selectedPlayStatus}
+        onSelectPlayStatus={(st) => setSelectedPlayStatus(st)}
+        playStatusCounts={playStatusCounts}
         onResetFilters={() => {
           setSelectedGenre(null);
           setSelectedPlatform(null);
           setSelectedPriorityFilter("all");
+          setSelectedPlayStatus("all");
           handleSetWatchedCategory("all");
         }}
         hasActiveFilters={Boolean(
           selectedGenre ||
             selectedPlatform ||
             (tab === "towatch" && selectedPriorityFilter !== "all") ||
+            (appMode === "gaming" && selectedPlayStatus !== "all") ||
             (tab === "watched" && watchedCategory !== "all")
         )}
       />
 
-      {/* Floating Action Button (FAB) - Elevated distinct floating button above nav bar */}
-      {tab !== "settings" && tab !== "blend" && !isAnyModalOpen && (
+      {/* Floating Action Button (FAB) */}
+      {tab !== "settings" && !isAnyModalOpen && (
         <button
           id="open-search-drawer-fab"
           type="button"
           onClick={() => setIsSearchDrawerOpen(true)}
-          className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 md:right-8 z-40 flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 w-12 h-12 sm:w-auto sm:h-auto sm:px-4 sm:py-3 rounded-full shadow-2xl shadow-amber-500/30 border border-amber-400/60 font-bold text-sm tracking-tight cursor-pointer transition-all duration-200 hover:scale-105 active:scale-95 group animate-in fade-in duration-150 pb-[env(safe-area-inset-bottom,0px)]"
-          title={appMode === "gaming" ? "Search & Add Games (+)" : "Search & Add to Bucklist (+)"}
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 sm:bottom-6 sm:right-6 md:right-8 z-40 flex items-center justify-center gap-2 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] w-[52px] h-[52px] sm:w-auto sm:h-12 sm:px-5 rounded-full shadow-[0_8px_28px_var(--brand-shadow)] font-semibold text-sm tracking-tight cursor-pointer transition-all duration-200 hover:scale-[1.04] active:scale-95 group"
+          title={appMode === "gaming" ? "Search & Add Games" : "Search & Add to Bucklist"}
           aria-label={appMode === "gaming" ? "Add Game" : "Add Movie or Series"}
         >
-          <div className="w-6 h-6 rounded-full flex items-center justify-center group-hover:rotate-90 transition-transform duration-200 shrink-0">
-            <Plus className="w-5 h-5 text-zinc-950 stroke-[2.5]" />
-          </div>
-          <span className="font-extrabold text-xs sm:text-sm hidden sm:inline whitespace-nowrap pr-0.5">
+          <Plus className="w-5 h-5 stroke-[2.5] group-hover:rotate-90 transition-transform duration-200 shrink-0" />
+          <span className="font-semibold text-xs sm:text-sm hidden sm:inline whitespace-nowrap">
             {appMode === "gaming" ? "Add Game" : "Add Title"}
           </span>
         </button>
@@ -3103,27 +3250,27 @@ export default function App() {
         onToggleWatched={handleAddToWatched}
       />
 
-      {/* Rate & Mark Watched / Played Modal / Bottom Sheet - Highest Priority (z-[100]) Above All Drawers */}
+      {/* Rate & Mark Watched / Played Sheet */}
       {watchedModalMovie && (
         <div
           id="mark-watched-modal-backdrop"
-          className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[100] flex flex-col justify-end sm:items-center sm:justify-center p-0 sm:p-4 transition-opacity duration-200"
+          className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-sm z-[100] flex flex-col justify-end sm:items-center sm:justify-center p-0 sm:p-4 transition-opacity duration-200"
           onClick={() => setWatchedModalMovie(null)}
         >
           <div
             id="mark-watched-modal"
-            className="w-full max-w-md mx-auto bg-zinc-950 sm:bg-zinc-900 border-t sm:border border-zinc-800 rounded-t-3xl sm:rounded-2xl p-6 text-center shadow-2xl relative animate-in slide-in-from-bottom sm:zoom-in-95 duration-200"
+            className="w-full max-w-md mx-auto bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center shadow-[var(--shadow-lg)] relative animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto overscroll-contain"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-12 h-1.5 bg-zinc-700 rounded-full mx-auto mb-4" />
-            <h3 className="text-lg font-bold text-zinc-100">
+            <div className="w-10 h-1 bg-[var(--surface3)] rounded-full mx-auto mb-4 sm:hidden" />
+            <h3 className="text-lg font-semibold tracking-tight text-[var(--text)]">
               {watchedModalMovie.watched
                 ? "Edit Your Rating"
                 : appMode === "gaming"
                 ? "Rate & Mark Played"
                 : "Rate & Mark Watched"}
             </h3>
-            <p className="text-sm text-zinc-400 mt-1 mb-6 font-medium truncate">
+            <p className="text-sm text-[var(--text-3)] mt-1 mb-6 truncate">
               {watchedModalMovie.title}
             </p>
 
@@ -3136,17 +3283,16 @@ export default function App() {
                 showValueText={true}
               />
 
-              {/* Quick Half-Star Rating Chips */}
               <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1">
                 {[1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map((val) => (
                   <button
                     key={val}
                     type="button"
                     onClick={() => setUserRating(val)}
-                    className={`text-xs px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                    className={`text-xs min-h-[34px] px-3 py-1 rounded-full font-medium tabular-nums transition-colors cursor-pointer ${
                       userRating === val
-                        ? "bg-amber-500 text-zinc-950 font-bold shadow-sm"
-                        : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800"
+                        ? "bg-[var(--brand)] text-[var(--brand-fg)] font-semibold shadow-sm"
+                        : "bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] text-[var(--text-2)]"
                     }`}
                   >
                     {val}★
@@ -3155,8 +3301,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Date & Watch / Play Venue Row */}
-            <div className="flex items-center justify-center gap-2 mb-6 flex-wrap">
+            <div className="flex items-center justify-center gap-2 mb-5 flex-wrap">
               <DatePickerPopover
                 value={userWatchedDate}
                 onChange={setUserWatchedDate}
@@ -3174,19 +3319,65 @@ export default function App() {
               />
             </div>
 
+            {(appMode === "gaming" || watchedModalMovie.media_type === "game") && (
+              <div className="mb-6 flex flex-col items-center gap-3">
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface2)]/85 border border-[var(--border)]">
+                  {(
+                    [
+                      { id: "beaten", label: "Beaten" },
+                      { id: "dropped", label: "Dropped" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setUserPlayStatus(opt.id)}
+                      className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                        userPlayStatus === opt.id
+                          ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs"
+                          : "text-[var(--text-2)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-2)]">
+                  <span className="font-medium">Hours played</span>
+                  <input
+                    id="game-hours-played-input"
+                    type="number"
+                    min="0"
+                    max="9999"
+                    step="0.5"
+                    inputMode="decimal"
+                    placeholder={
+                      watchedModalMovie.playtime_hours
+                        ? `~${watchedModalMovie.playtime_hours}`
+                        : "e.g. 25"
+                    }
+                    value={userHoursPlayed}
+                    onChange={(e) => setUserHoursPlayed(e.target.value)}
+                    className="w-24 px-2.5 py-1.5 rounded-xl bg-[var(--surface2)]/80 border border-[var(--border)] text-[var(--text)] text-xs font-semibold text-center tabular-nums outline-none focus:border-[var(--brand)]"
+                  />
+                  <span className="text-[var(--text-3)]">hrs</span>
+                </label>
+              </div>
+            )}
+
             <div className="flex flex-col gap-2">
               <button
                 id="save-rating-btn"
                 type="button"
                 onClick={handleSaveWatched}
-                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm transition-colors shadow-md shadow-amber-500/20 cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-sm transition-all shadow-[0_4px_14px_var(--brand-shadow)] active:scale-[0.98] cursor-pointer"
               >
                 Save
               </button>
               <button
                 type="button"
                 onClick={() => setWatchedModalMovie(null)}
-                className="w-full py-2 rounded-xl text-zinc-400 hover:text-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+                className="w-full min-h-[40px] py-2 rounded-full text-[var(--text-3)] hover:text-[var(--text)] text-xs font-medium transition-colors cursor-pointer"
               >
                 Cancel
               </button>

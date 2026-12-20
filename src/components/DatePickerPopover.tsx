@@ -3,12 +3,12 @@ import { Calendar as CalendarIcon, ChevronDown } from "lucide-react";
 import type { AppMode } from "../types";
 
 interface DatePickerPopoverProps {
-  value: string; // YYYY-MM-DD
+  value: string;
   onChange: (val: string) => void;
-  maxDate?: string; // YYYY-MM-DD
+  maxDate?: string;
   compact?: boolean;
   appMode?: AppMode;
-  verb?: string; // Custom prefix like "Watched", "Played", etc.
+  verb?: string;
 }
 
 function getTodayString(): string {
@@ -26,6 +26,30 @@ function getYesterdayString(): string {
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+export function formatHumanDate(value: string | null | undefined, options?: { short?: boolean }): string {
+  if (!value) return "";
+  const clean = value.split("T")[0];
+  const todayStr = getTodayString();
+  const yesterdayStr = getYesterdayString();
+  if (clean === todayStr) return "Today";
+  if (clean === yesterdayStr) return "Yesterday";
+  try {
+    const parts = clean.split("-").map(Number);
+    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+      const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+      const sameYear = dt.getFullYear() === new Date().getFullYear();
+      return dt.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        ...(sameYear && options?.short !== false ? {} : { year: "numeric" }),
+      });
+    }
+  } catch {
+    // Fallback
+  }
+  return clean;
 }
 
 export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
@@ -56,61 +80,51 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
       try {
         inputRef.current.click();
       } catch {
-        // focus fallback
         inputRef.current.focus();
       }
     }
   };
 
-  // Format human-readable date label
   const getDisplayLabel = () => {
-    if (!value) {
-      return compact ? "Today" : `${actionVerb} Today`;
-    }
-    if (value === todayStr) {
+    if (!value || value === todayStr) {
       return compact ? "Today" : `${actionVerb} Today`;
     }
     if (value === yesterdayStr) {
       return compact ? "Yesterday" : `${actionVerb} Yesterday`;
     }
-    try {
-      const parts = value.split("-").map(Number);
-      if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
-        const dt = new Date(parts[0], parts[1] - 1, parts[2]);
-        const formatted = dt.toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-          year: "numeric",
-        });
-        return compact ? formatted : `${actionVerb} ${formatted}`;
-      }
-    } catch {
-      // Fallback
-    }
-    return compact ? value : `${actionVerb} ${value}`;
+    const formatted = formatHumanDate(value, { short: compact });
+    return compact ? formatted : `${actionVerb} ${formatted}`;
   };
 
-  const isCustomDate = value && value !== todayStr && value !== yesterdayStr;
+  const isCustomDate = Boolean(value && value !== todayStr && value !== yesterdayStr);
 
-  // COMPACT MODE: (used in timeline cards & dense lists)
   if (compact) {
     return (
       <div
-        className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 hover:text-white border border-zinc-800 hover:border-amber-500/50 shadow-xs transition-all cursor-pointer group select-none"
-        title="Change date with native calendar"
+        className="relative inline-flex items-center gap-1.5 h-[28px] pl-2 pr-2.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer group select-none active:scale-95 bg-[var(--surface2)] hover:bg-[var(--surface3)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.09] text-[var(--text)]"
+        title="Change date"
         onClick={openPicker}
       >
-        <CalendarIcon className="w-3 h-3 text-amber-400 shrink-0 group-hover:scale-105 transition-transform" />
-        <span className="pointer-events-none">{getDisplayLabel()}</span>
-        <ChevronDown className="w-2.5 h-2.5 text-zinc-500 group-hover:text-zinc-300 transition-colors pointer-events-none" />
+        <span
+          className="inline-flex items-center justify-center w-4 h-4 rounded-full shrink-0"
+          style={{ backgroundColor: "var(--brand-soft)" }}
+        >
+          <CalendarIcon
+            className="w-2.5 h-2.5 shrink-0"
+            style={{ color: "var(--brand-text)" }}
+          />
+        </span>
+        <span className="pointer-events-none tabular-nums whitespace-nowrap">{getDisplayLabel()}</span>
+        <ChevronDown
+          className="w-2.5 h-2.5 pointer-events-none opacity-60"
+          style={{ color: "var(--text-3)" }}
+        />
 
-        {/* Native HTML5 date input - overlays container directly */}
         <input
           ref={inputRef}
           type="date"
           value={currentDateValue}
           max={maxDate}
-          style={{ colorScheme: "dark" }}
           onChange={(e) => {
             if (e.target.value) {
               onChange(e.target.value);
@@ -124,58 +138,60 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
     );
   }
 
-  // STANDARD MODE: (used in Rate & Mark Watched / Played Modal)
   return (
-    <div className="flex items-center gap-2 flex-wrap justify-center">
-      {/* Quick 1-Tap "Today" Pill */}
+    <div className="flex items-center gap-1.5 flex-wrap justify-center">
       <button
         type="button"
         onClick={() => onChange(todayStr)}
-        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border ${
+        className={`h-[32px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
           value === todayStr
-            ? "bg-gradient-to-r from-amber-400 to-amber-300 text-zinc-950 font-bold border-amber-400 shadow-sm shadow-amber-500/20"
-            : "bg-zinc-900 hover:bg-zinc-850 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+            ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_10px_var(--brand-shadow)]"
+            : "bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text-2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08]"
         }`}
         title="Mark as Today"
       >
         Today
       </button>
 
-      {/* Quick 1-Tap "Yesterday" Pill */}
       <button
         type="button"
         onClick={() => onChange(yesterdayStr)}
-        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border ${
+        className={`h-[32px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
           value === yesterdayStr
-            ? "bg-gradient-to-r from-amber-400 to-amber-300 text-zinc-950 font-bold border-amber-400 shadow-sm shadow-amber-500/20"
-            : "bg-zinc-900 hover:bg-zinc-850 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+            ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_10px_var(--brand-shadow)]"
+            : "bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text-2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08]"
         }`}
         title="Mark as Yesterday"
       >
         Yesterday
       </button>
 
-      {/* Native Calendar Button: Triggers native Windows & Android calendar picker */}
       <div
         onClick={openPicker}
-        className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border shadow-xs group select-none ${
+        className={`relative inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer group select-none active:scale-95 ${
           isCustomDate
-            ? "bg-gradient-to-r from-amber-500/15 to-yellow-500/10 text-amber-200 border-amber-500/40 ring-1 ring-amber-500/30 font-bold"
-            : "bg-zinc-900 hover:bg-zinc-850 text-zinc-300 hover:text-white border-zinc-800 hover:border-zinc-700"
+            ? "bg-[var(--brand-soft)] text-[var(--brand-text)] ring-1 ring-inset ring-[var(--brand-border)]"
+            : "bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text-2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08]"
         }`}
-        title="Open native calendar (Windows & Android)"
+        title="Pick a date"
       >
-        <CalendarIcon className="w-3.5 h-3.5 text-amber-400 shrink-0 group-hover:scale-110 transition-transform pointer-events-none" />
-        <span className="pointer-events-none">{isCustomDate ? getDisplayLabel() : "Other Date"}</span>
-        <ChevronDown className="w-3 h-3 text-zinc-500 group-hover:text-zinc-300 transition-colors ml-0.5 pointer-events-none" />
+        <CalendarIcon
+          className="w-3.5 h-3.5 shrink-0 pointer-events-none"
+          style={{ color: isCustomDate ? "var(--brand-text)" : "var(--text-3)" }}
+        />
+        <span className="pointer-events-none tabular-nums">
+          {isCustomDate ? formatHumanDate(value) : "Pick Date"}
+        </span>
+        <ChevronDown
+          className="w-3 h-3 pointer-events-none opacity-65"
+          style={{ color: isCustomDate ? "var(--brand-text)" : "var(--text-3)" }}
+        />
 
-        {/* Native date input overlay with full-size picker indicator */}
         <input
           ref={inputRef}
           type="date"
           value={currentDateValue}
           max={maxDate}
-          style={{ colorScheme: "dark" }}
           onChange={(e) => {
             if (e.target.value) {
               onChange(e.target.value);
@@ -183,7 +199,7 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
           }}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
           aria-label="Pick date"
-          title="Open native calendar"
+          title="Pick a date"
         />
       </div>
     </div>

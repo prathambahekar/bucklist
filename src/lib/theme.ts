@@ -11,7 +11,7 @@ export function getStoredTheme(): AppTheme {
   } catch {
     // ignore
   }
-  return "dark";
+  return "system";
 }
 
 export function saveStoredTheme(theme: AppTheme): void {
@@ -39,6 +39,7 @@ export function applyTheme(theme: AppTheme): void {
 
   root.setAttribute("data-theme", effective);
   root.setAttribute("data-color-scheme", effective);
+  root.style.colorScheme = effective;
 
   if (effective === "dark") {
     root.classList.add("dark");
@@ -47,4 +48,9 @@ export function applyTheme(theme: AppTheme): void {
     root.classList.add("light");
     root.classList.remove("dark");
   }
+}
+
+export function applyAppMode(mode: "cinema" | "gaming"): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-app-mode", mode);
 }

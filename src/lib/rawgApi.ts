@@ -347,6 +347,7 @@ function formatRawgGameToSearchResult(game: any): SearchResult {
     platforms: platforms.length > 0 ? platforms : ["PC", "Console"],
     metacritic: game.metacritic || null,
     rating: game.rating || null,
+    playtime_hours: typeof game.playtime === "number" && game.playtime > 0 ? game.playtime : null,
   };
 }
 
@@ -477,14 +478,14 @@ export async function fetchGameDetails(gameId: number): Promise<{
 
     const data = await res.json();
     const platforms = cleanGamePlatformsList(data.platforms || []);
-    const developers = (data.developers || []).map((d: any) => d.name).join(", ");
-    const publishers = (data.publishers || []).map((p: any) => p.name).join(", ");
-    const directorOrDev = developers || publishers || undefined;
-
-    let playtimeStr = "";
-    if (data.playtime) {
-      playtimeStr = `~${data.playtime} hrs avg`;
-    }
+    const developers = (data.developers || []).map((d: any) => d.name).filter(Boolean).join(", ");
+    const publishers = (data.publishers || []).map((p: any) => p.name).filter(Boolean).join(", ");
+    const stores = (data.stores || [])
+      .map((s: any) => s?.store?.name)
+      .filter((n: any): n is string => typeof n === "string" && n.trim().length > 0);
+    const esrbRating = data.esrb_rating?.name || null;
+    const playtimeHours = typeof data.playtime === "number" && data.playtime > 0 ? data.playtime : null;
+    const playtimeStr = playtimeHours ? `~${playtimeHours} hrs avg` : "";
 
     const cleanOverview =
       data.description_raw ||
@@ -493,14 +494,19 @@ export async function fetchGameDetails(gameId: number): Promise<{
 
     const detailExtra: MovieDetailExtra = {
       overview: cleanOverview,
-      tagline: publishers ? `Publisher: ${publishers}` : undefined,
-      voteAverage: data.rating ? Number((data.rating * 2).toFixed(1)) : undefined, // Map 5-star to 10-scale
+      tagline: publishers ? `Published by ${publishers}` : undefined,
+      voteAverage: data.rating ? Number((data.rating * 2).toFixed(1)) : undefined,
       voteCount: data.ratings_count,
       runtime: playtimeStr,
-      cast: platforms.slice(0, 5), // Show platforms in cast slot
-      director: directorOrDev ? `Developer: ${directorOrDev}` : undefined,
+      cast: platforms.slice(0, 6),
+      director: developers || undefined,
       backdropPath: data.background_image_additional || data.background_image || undefined,
-      trailerKey: data.clip?.clip ? undefined : undefined,
+      metacritic: data.metacritic || null,
+      esrbRating,
+      publishers: publishers || null,
+      website: data.website || null,
+      stores,
+      playtimeHours,
     };
 
     const payload = { detailExtra, rawGame: data };
@@ -514,9 +520,11 @@ export async function fetchGameDetails(gameId: number): Promise<{
         overview: matched.overview,
         tagline: matched.genres.join(" • "),
         voteAverage: matched.metacritic ? Number((matched.metacritic / 10).toFixed(1)) : 8.5,
-        runtime: "~25 hrs avg",
+        runtime: matched.playtime_hours ? `~${matched.playtime_hours} hrs avg` : "~25 hrs avg",
         cast: matched.platforms,
         backdropPath: matched.poster_path || undefined,
+        metacritic: matched.metacritic || null,
+        playtimeHours: matched.playtime_hours || 25,
       };
       return { detailExtra: fallbackExtra };
     }

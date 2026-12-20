@@ -16,200 +16,190 @@ export function getPlatformAccentTheme(name: string): {
 } {
   const lower = (name || "").toLowerCase().trim();
 
-  if (lower.includes("netflix")) {
+  if (lower.includes("netflix") || lower.includes("youtube")) {
     return {
-      bg: "bg-gradient-to-r from-red-500/15 via-rose-500/10 to-red-600/15 hover:from-red-500/25 hover:to-rose-600/25",
-      border: "border-red-500/35 hover:border-red-500/55",
-      text: "text-red-200",
-      dot: "bg-red-500",
-      glow: "shadow-[0_1px_6px_rgba(239,68,68,0.12)]",
+      bg: "bg-red-500/[0.13] dark:bg-red-500/[0.20]",
+      border: "ring-1 ring-inset ring-red-500/25 dark:ring-red-400/30",
+      text: "text-red-700 dark:text-red-200",
+      dot: "bg-red-500 dark:bg-red-400",
+      glow: "",
     };
   }
   if (lower.includes("prime") || lower.includes("amazon")) {
     return {
-      bg: "bg-gradient-to-r from-sky-500/15 via-blue-500/10 to-sky-600/15 hover:from-sky-500/25 hover:to-sky-600/25",
-      border: "border-sky-400/35 hover:border-sky-400/55",
-      text: "text-sky-200",
-      dot: "bg-sky-400",
-      glow: "shadow-[0_1px_6px_rgba(56,189,248,0.12)]",
+      bg: "bg-sky-500/[0.13] dark:bg-sky-500/[0.20]",
+      border: "ring-1 ring-inset ring-sky-500/25 dark:ring-sky-400/30",
+      text: "text-sky-700 dark:text-sky-200",
+      dot: "bg-sky-500 dark:bg-sky-400",
+      glow: "",
     };
   }
-  if (
-    lower.includes("jio") ||
-    lower.includes("hotstar") ||
-    lower.includes("disney")
-  ) {
+  if (lower.includes("jio") || lower.includes("hotstar") || lower.includes("disney") || lower.includes("flight") || lower.includes("fest")) {
     return {
-      bg: "bg-gradient-to-r from-indigo-500/15 via-blue-600/10 to-indigo-600/15 hover:from-indigo-500/25 hover:to-indigo-600/25",
-      border: "border-indigo-400/35 hover:border-indigo-400/55",
-      text: "text-indigo-200",
-      dot: "bg-indigo-400",
-      glow: "shadow-[0_1px_6px_rgba(99,102,241,0.12)]",
+      bg: "bg-indigo-500/[0.13] dark:bg-indigo-500/[0.22]",
+      border: "ring-1 ring-inset ring-indigo-500/25 dark:ring-indigo-400/32",
+      text: "text-indigo-700 dark:text-indigo-200",
+      dot: "bg-indigo-500 dark:bg-indigo-400",
+      glow: "",
     };
   }
-  if (lower.includes("hbo") || lower.includes("max")) {
+  if (lower.includes("hbo") || lower.includes("max") || lower.includes("gog")) {
     return {
-      bg: "bg-gradient-to-r from-purple-500/15 via-violet-600/10 to-purple-600/15 hover:from-purple-500/25 hover:to-purple-600/25",
-      border: "border-purple-400/35 hover:border-purple-400/55",
-      text: "text-purple-200",
-      dot: "bg-purple-400",
-      glow: "shadow-[0_1px_6px_rgba(168,85,247,0.12)]",
+      bg: "bg-purple-500/[0.13] dark:bg-purple-500/[0.22]",
+      border: "ring-1 ring-inset ring-purple-500/25 dark:ring-purple-400/32",
+      text: "text-purple-700 dark:text-purple-200",
+      dot: "bg-purple-500 dark:bg-purple-400",
+      glow: "",
     };
   }
   if (lower.includes("apple")) {
     return {
-      bg: "bg-gradient-to-r from-zinc-700/30 to-zinc-800/40 hover:from-zinc-700/45 hover:to-zinc-800/55",
-      border: "border-zinc-500/40 hover:border-zinc-400/60",
-      text: "text-zinc-100",
-      dot: "bg-zinc-200",
-      glow: "shadow-[0_1px_6px_rgba(255,255,255,0.06)]",
+      bg: "bg-slate-500/[0.12] dark:bg-white/[0.14]",
+      border: "ring-1 ring-inset ring-slate-500/22 dark:ring-white/[0.22]",
+      text: "text-slate-800 dark:text-white",
+      dot: "bg-slate-600 dark:bg-white",
+      glow: "",
     };
   }
-  if (lower.includes("hulu")) {
+  if (lower.includes("hulu") || lower.includes("xbox") || lower.includes("game pass") || lower.includes("geforce")) {
     return {
-      bg: "bg-gradient-to-r from-emerald-500/15 via-teal-600/10 to-emerald-600/15 hover:from-emerald-500/25 hover:to-emerald-600/25",
-      border: "border-emerald-400/35 hover:border-emerald-400/55",
-      text: "text-emerald-200",
-      dot: "bg-emerald-400",
-      glow: "shadow-[0_1px_6px_rgba(52,211,153,0.12)]",
+      bg: "bg-emerald-500/[0.14] dark:bg-emerald-500/[0.20]",
+      border: "ring-1 ring-inset ring-emerald-600/25 dark:ring-emerald-400/30",
+      text: "text-emerald-800 dark:text-emerald-200",
+      dot: "bg-emerald-500 dark:bg-emerald-400",
+      glow: "",
     };
   }
-  if (lower.includes("sony") || lower.includes("liv")) {
+  if (
+    lower.includes("sony") ||
+    lower.includes("liv") ||
+    lower.includes("theatre") ||
+    lower.includes("theater") ||
+    lower.includes("cinema") ||
+    lower.includes("imax") ||
+    lower.includes("4dx") ||
+    lower.includes("dolby")
+  ) {
     return {
-      bg: "bg-gradient-to-r from-amber-500/15 via-orange-600/10 to-amber-600/15 hover:from-amber-500/25 hover:to-amber-600/25",
-      border: "border-amber-400/35 hover:border-amber-400/55",
-      text: "text-amber-200",
-      dot: "bg-amber-400",
-      glow: "shadow-[0_1px_6px_rgba(251,191,36,0.12)]",
+      bg: "bg-amber-500/[0.15] dark:bg-amber-500/[0.20]",
+      border: "ring-1 ring-inset ring-amber-600/26 dark:ring-amber-400/30",
+      text: "text-amber-800 dark:text-amber-200",
+      dot: "bg-amber-500 dark:bg-amber-400",
+      glow: "",
     };
   }
   if (lower.includes("zee")) {
     return {
-      bg: "bg-gradient-to-r from-fuchsia-500/15 via-purple-600/10 to-fuchsia-600/15 hover:from-fuchsia-500/25 hover:to-fuchsia-600/25",
-      border: "border-fuchsia-400/35 hover:border-fuchsia-400/55",
-      text: "text-fuchsia-200",
-      dot: "bg-fuchsia-400",
-      glow: "shadow-[0_1px_6px_rgba(217,70,239,0.12)]",
+      bg: "bg-fuchsia-500/[0.13] dark:bg-fuchsia-500/[0.20]",
+      border: "ring-1 ring-inset ring-fuchsia-500/25 dark:ring-fuchsia-400/30",
+      text: "text-fuchsia-700 dark:text-fuchsia-200",
+      dot: "bg-fuchsia-500 dark:bg-fuchsia-400",
+      glow: "",
     };
   }
-  if (lower.includes("crunchyroll")) {
+  if (lower.includes("crunchyroll") || lower.includes("retro") || lower.includes("emulat")) {
     return {
-      bg: "bg-gradient-to-r from-orange-500/15 via-amber-600/10 to-orange-600/15 hover:from-orange-500/25 hover:to-orange-600/25",
-      border: "border-orange-400/35 hover:border-orange-400/55",
-      text: "text-orange-200",
-      dot: "bg-orange-400",
-      glow: "shadow-[0_1px_6px_rgba(249,115,22,0.12)]",
+      bg: "bg-orange-500/[0.14] dark:bg-orange-500/[0.21]",
+      border: "ring-1 ring-inset ring-orange-500/25 dark:ring-orange-400/32",
+      text: "text-orange-700 dark:text-orange-200",
+      dot: "bg-orange-500 dark:bg-orange-400",
+      glow: "",
     };
   }
-  if (lower.includes("paramount")) {
+  if (
+    lower.includes("paramount") ||
+    lower.includes("playstation") ||
+    lower.includes("ps5") ||
+    lower.includes("ps4") ||
+    lower.includes("ps plus")
+  ) {
     return {
-      bg: "bg-gradient-to-r from-blue-500/15 via-cyan-600/10 to-blue-600/15 hover:from-blue-500/25 hover:to-blue-600/25",
-      border: "border-blue-400/35 hover:border-blue-400/55",
-      text: "text-blue-200",
-      dot: "bg-blue-400",
-      glow: "shadow-[0_1px_6px_rgba(59,130,246,0.12)]",
+      bg: "bg-blue-500/[0.13] dark:bg-blue-500/[0.22]",
+      border: "ring-1 ring-inset ring-blue-500/25 dark:ring-blue-400/32",
+      text: "text-blue-700 dark:text-blue-200",
+      dot: "bg-blue-500 dark:bg-blue-400",
+      glow: "",
     };
   }
-  if (lower.includes("peacock")) {
+  if (lower.includes("steam") || lower.includes("mubi")) {
     return {
-      bg: "bg-gradient-to-r from-teal-500/15 via-emerald-600/10 to-teal-600/15 hover:from-teal-500/25 hover:to-teal-600/25",
-      border: "border-teal-400/35 hover:border-teal-400/55",
-      text: "text-teal-200",
-      dot: "bg-teal-400",
-      glow: "shadow-[0_1px_6px_rgba(45,212,191,0.12)]",
+      bg: "bg-cyan-500/[0.13] dark:bg-cyan-500/[0.20]",
+      border: "ring-1 ring-inset ring-cyan-600/25 dark:ring-cyan-400/30",
+      text: "text-cyan-800 dark:text-cyan-200",
+      dot: "bg-cyan-500 dark:bg-cyan-400",
+      glow: "",
     };
   }
-  if (lower.includes("mubi")) {
+  if (lower.includes("peacock") || lower.includes("android") || lower.includes("ios") || lower.includes("mobile")) {
     return {
-      bg: "bg-gradient-to-r from-cyan-500/15 via-sky-600/10 to-cyan-600/15 hover:from-cyan-500/25 hover:to-cyan-600/25",
-      border: "border-cyan-400/35 hover:border-cyan-400/55",
-      text: "text-cyan-200",
-      dot: "bg-cyan-400",
-      glow: "shadow-[0_1px_6px_rgba(34,211,238,0.12)]",
+      bg: "bg-teal-500/[0.13] dark:bg-teal-500/[0.20]",
+      border: "ring-1 ring-inset ring-teal-600/25 dark:ring-teal-400/30",
+      text: "text-teal-800 dark:text-teal-200",
+      dot: "bg-teal-500 dark:bg-teal-400",
+      glow: "",
     };
   }
-  if (lower.includes("youtube")) {
+  if (lower.includes("nintendo") || lower.includes("switch") || lower.includes("wii")) {
     return {
-      bg: "bg-gradient-to-r from-red-500/15 via-red-600/10 to-rose-600/15 hover:from-red-500/25 hover:to-rose-600/25",
-      border: "border-red-500/35 hover:border-red-500/55",
-      text: "text-red-200",
-      dot: "bg-red-500",
-      glow: "shadow-[0_1px_6px_rgba(239,68,68,0.12)]",
+      bg: "bg-rose-500/[0.13] dark:bg-rose-500/[0.20]",
+      border: "ring-1 ring-inset ring-rose-500/25 dark:ring-rose-400/30",
+      text: "text-rose-700 dark:text-rose-200",
+      dot: "bg-rose-500 dark:bg-rose-400",
+      glow: "",
     };
   }
-
-  if (lower.includes("theatre") || lower.includes("cinema") || lower.includes("imax") || lower.includes("4dx") || lower.includes("dolby")) {
+  if (lower.includes("blu-ray") || lower.includes("bluray") || lower.includes("dvd") || lower.includes("disc") || lower.includes("epic")) {
     return {
-      bg: "bg-gradient-to-r from-amber-500/15 via-yellow-600/10 to-amber-600/15 hover:from-amber-500/25 hover:to-amber-600/25",
-      border: "border-amber-400/35 hover:border-amber-400/60",
-      text: "text-amber-300",
-      dot: "bg-amber-400",
-      glow: "shadow-[0_1px_6px_rgba(251,191,36,0.14)]",
+      bg: "bg-violet-500/[0.13] dark:bg-violet-500/[0.22]",
+      border: "ring-1 ring-inset ring-violet-500/25 dark:ring-violet-400/32",
+      text: "text-violet-700 dark:text-violet-200",
+      dot: "bg-violet-500 dark:bg-violet-400",
+      glow: "",
     };
   }
-  if (lower.includes("blu-ray") || lower.includes("bluray") || lower.includes("dvd") || lower.includes("disc")) {
+  if (lower === "pc" || lower.includes("windows") || lower.includes("mac") || lower.includes("linux")) {
     return {
-      bg: "bg-gradient-to-r from-violet-500/15 via-purple-600/10 to-violet-600/15 hover:from-violet-500/25 hover:to-violet-600/25",
-      border: "border-violet-400/35 hover:border-violet-400/55",
-      text: "text-violet-200",
-      dot: "bg-violet-400",
-      glow: "shadow-[0_1px_6px_rgba(139,92,246,0.12)]",
-    };
-  }
-  if (lower.includes("flight") || lower.includes("fest")) {
-    return {
-      bg: "bg-gradient-to-r from-indigo-500/15 via-blue-600/10 to-indigo-600/15 hover:from-indigo-500/25 hover:to-indigo-600/25",
-      border: "border-indigo-400/35 hover:border-indigo-400/55",
-      text: "text-indigo-200",
-      dot: "bg-indigo-400",
-      glow: "shadow-[0_1px_6px_rgba(99,102,241,0.12)]",
+      bg: "bg-slate-500/[0.12] dark:bg-slate-400/[0.18]",
+      border: "ring-1 ring-inset ring-slate-500/22 dark:ring-slate-300/26",
+      text: "text-slate-700 dark:text-slate-200",
+      dot: "bg-slate-500 dark:bg-slate-300",
+      glow: "",
     };
   }
 
   return {
-    bg: "bg-gradient-to-r from-zinc-800/70 to-zinc-850/70 hover:from-zinc-800/90 hover:to-zinc-850/90",
-    border: "border-zinc-700/50 hover:border-zinc-600/70",
-    text: "text-zinc-200",
-    dot: "bg-zinc-400",
-    glow: "shadow-2xs",
+    bg: "bg-indigo-500/[0.08] dark:bg-indigo-400/[0.14]",
+    border: "ring-1 ring-inset ring-indigo-500/16 dark:ring-indigo-400/22",
+    text: "text-indigo-800 dark:text-indigo-200",
+    dot: "bg-indigo-500 dark:bg-indigo-400",
+    glow: "",
   };
 }
 
-export function OttIcon({
-  platform,
-  className = "",
-}: {
-  platform: string;
-  className?: string;
-}) {
+export function OttIcon(_props: { platform: string; className?: string }) {
   return null;
 }
 
-export function OttBadge({
-  platform,
-  size = "sm",
-  showLabel = true,
-  className = "",
-}: OttBadgeProps) {
+export function OttBadge({ platform, size = "sm", className = "" }: OttBadgeProps) {
   const theme = getPlatformAccentTheme(platform);
 
   const sizeClasses = {
-    xs: "px-1.5 py-0.5 text-[9px] rounded gap-1 font-semibold",
-    sm: "px-2 py-0.5 text-[10px] sm:text-[11px] rounded-md gap-1.5 font-semibold",
-    md: "px-2.5 py-1 text-xs rounded-lg gap-1.5 font-semibold",
-    lg: "px-3 py-1.5 text-xs sm:text-sm rounded-xl gap-2 font-semibold",
+    xs: "h-[19px] px-2 text-[9.5px] gap-1 font-semibold tracking-[0.005em]",
+    sm: "h-[23px] px-2.5 text-[10.5px] sm:text-[11px] gap-1.5 font-semibold tracking-[0.005em]",
+    md: "h-[27px] px-3 text-xs gap-1.5 font-semibold",
+    lg: "h-[31px] px-3.5 text-xs sm:text-[13px] gap-2 font-semibold",
   }[size];
 
   const dotSizes = {
-    xs: "w-1 h-1",
-    sm: "w-1.5 h-1.5",
+    xs: "w-[5px] h-[5px]",
+    sm: "w-[5.5px] h-[5.5px]",
     md: "w-1.5 h-1.5",
-    lg: "w-2 h-2",
+    lg: "w-1.5 h-1.5",
   }[size];
 
   return (
     <span
-      className={`inline-flex items-center tracking-wide border transition-all duration-150 backdrop-blur-xs select-none ${theme.bg} ${theme.border} ${theme.text} ${theme.glow} ${sizeClasses} ${className}`}
+      className={`inline-flex items-center rounded-full leading-none transition-colors duration-150 select-none whitespace-nowrap ${theme.bg} ${theme.border} ${theme.text} ${sizeClasses} ${className}`}
       title={platform}
     >
       <span className={`${dotSizes} rounded-full shrink-0 ${theme.dot}`} />
@@ -217,4 +207,3 @@ export function OttBadge({
     </span>
   );
 }
-

@@ -23,12 +23,12 @@ export const PRIORITY_CONFIGS: Record<PriorityLevel, PriorityConfig> = {
     shortLabel: "Must Watch",
     rank: 4,
     description: "Highest priority • Watch next",
-    badgeBg: "bg-gradient-to-r from-rose-500/15 via-red-500/10 to-rose-600/15",
-    badgeBorder: "border-rose-500/35 hover:border-rose-500/55",
-    badgeText: "text-rose-200",
-    dotBg: "bg-rose-500",
-    hoverBg: "hover:from-rose-500/25 hover:to-rose-600/25",
-    activeBg: "bg-rose-500/25 text-rose-100 border-rose-500/50",
+    badgeBg: "bg-rose-500/[0.09] dark:bg-rose-400/[0.12]",
+    badgeBorder: "ring-1 ring-inset ring-rose-500/16 dark:ring-rose-400/20",
+    badgeText: "text-rose-700 dark:text-rose-300",
+    dotBg: "bg-rose-500 dark:bg-rose-400",
+    hoverBg: "hover:bg-rose-500/[0.15] dark:hover:bg-rose-400/[0.18]",
+    activeBg: "bg-rose-500/[0.16] text-rose-800 dark:text-rose-200 ring-1 ring-inset ring-rose-500/25",
   },
   very_interested: {
     id: "very_interested",
@@ -36,12 +36,12 @@ export const PRIORITY_CONFIGS: Record<PriorityLevel, PriorityConfig> = {
     shortLabel: "Very Interested",
     rank: 3,
     description: "Strong interest • High priority",
-    badgeBg: "bg-gradient-to-r from-amber-500/15 via-yellow-500/10 to-amber-600/15",
-    badgeBorder: "border-amber-400/35 hover:border-amber-400/55",
-    badgeText: "text-amber-200",
-    dotBg: "bg-amber-400",
-    hoverBg: "hover:from-amber-500/25 hover:to-amber-600/25",
-    activeBg: "bg-amber-500/25 text-amber-100 border-amber-500/50",
+    badgeBg: "bg-amber-500/[0.10] dark:bg-amber-400/[0.12]",
+    badgeBorder: "ring-1 ring-inset ring-amber-600/18 dark:ring-amber-400/20",
+    badgeText: "text-amber-800 dark:text-amber-300",
+    dotBg: "bg-amber-500 dark:bg-amber-400",
+    hoverBg: "hover:bg-amber-500/[0.16] dark:hover:bg-amber-400/[0.18]",
+    activeBg: "bg-amber-500/[0.18] text-amber-900 dark:text-amber-200 ring-1 ring-inset ring-amber-500/28",
   },
   wanna_see: {
     id: "wanna_see",
@@ -49,12 +49,12 @@ export const PRIORITY_CONFIGS: Record<PriorityLevel, PriorityConfig> = {
     shortLabel: "Wanna See",
     rank: 2,
     description: "Standard watchlist item",
-    badgeBg: "bg-gradient-to-r from-zinc-800/80 to-zinc-850/80",
-    badgeBorder: "border-zinc-700/60 hover:border-zinc-600/80",
-    badgeText: "text-zinc-200",
-    dotBg: "bg-zinc-400",
-    hoverBg: "hover:bg-zinc-800",
-    activeBg: "bg-zinc-750 text-zinc-100 border-zinc-600/60",
+    badgeBg: "bg-black/[0.045] dark:bg-white/[0.07]",
+    badgeBorder: "ring-1 ring-inset ring-black/[0.07] dark:ring-white/[0.10]",
+    badgeText: "text-[var(--text-2)]",
+    dotBg: "bg-[var(--text-3)]",
+    hoverBg: "hover:bg-black/[0.08] dark:hover:bg-white/[0.12]",
+    activeBg: "bg-black/[0.09] dark:bg-white/[0.14] text-[var(--text)] ring-1 ring-inset ring-black/[0.12] dark:ring-white/[0.18]",
   },
   maybe_later: {
     id: "maybe_later",
@@ -62,12 +62,12 @@ export const PRIORITY_CONFIGS: Record<PriorityLevel, PriorityConfig> = {
     shortLabel: "Maybe Later",
     rank: 1,
     description: "Low priority • If in the mood",
-    badgeBg: "bg-gradient-to-r from-sky-500/15 via-blue-500/10 to-sky-600/15",
-    badgeBorder: "border-sky-400/35 hover:border-sky-400/55",
-    badgeText: "text-sky-200",
-    dotBg: "bg-sky-400",
-    hoverBg: "hover:from-sky-500/25 hover:to-sky-600/25",
-    activeBg: "bg-sky-500/25 text-sky-100 border-sky-500/50",
+    badgeBg: "bg-sky-500/[0.09] dark:bg-sky-400/[0.12]",
+    badgeBorder: "ring-1 ring-inset ring-sky-600/16 dark:ring-sky-400/20",
+    badgeText: "text-sky-700 dark:text-sky-300",
+    dotBg: "bg-sky-500 dark:bg-sky-400",
+    hoverBg: "hover:bg-sky-500/[0.15] dark:hover:bg-sky-400/[0.18]",
+    activeBg: "bg-sky-500/[0.16] text-sky-800 dark:text-sky-200 ring-1 ring-inset ring-sky-500/25",
   },
 };
 
@@ -125,6 +125,8 @@ export function getPriorityDescription(priority?: PriorityLevel | string | null,
   return PRIORITY_CONFIGS[norm]?.description || "Standard watchlist item";
 }
 
+export type GamePlayStatus = "backlog" | "playing" | "beaten" | "dropped";
+
 export interface WatchlistMovie {
   id: string;
   tmdb_id: number;
@@ -142,6 +144,9 @@ export interface WatchlistMovie {
   rating: number | null;
   created_at: string;
   metacritic?: number | null;
+  play_status?: GamePlayStatus;
+  hours_played?: number | null;
+  playtime_hours?: number | null;
 }
 
 export interface SearchResult {
@@ -155,6 +160,7 @@ export interface SearchResult {
   platforms: string[];
   metacritic?: number | null;
   rating?: number | null;
+  playtime_hours?: number | null;
 }
 
 export interface MovieDetailExtra {
@@ -167,6 +173,12 @@ export interface MovieDetailExtra {
   director?: string;
   trailerKey?: string;
   backdropPath?: string;
+  metacritic?: number | null;
+  esrbRating?: string | null;
+  publishers?: string | null;
+  website?: string | null;
+  stores?: string[];
+  playtimeHours?: number | null;
 }
 
 export interface TvEpisode {
@@ -203,7 +215,7 @@ export interface TvSeriesDetails {
   seasons: TvSeason[];
 }
 
-export type TabType = "towatch" | "watched" | "blend" | "settings";
+export type TabType = "towatch" | "watched" | "settings";
 export type SortByType = "newest" | "rating" | "release";
 export type ViewMode = "detailed" | "compact" | "grid" | "cards" | "timeline";
 export type WatchedViewMode = "detailed" | "compact" | "grid" | "cards" | "timeline";
@@ -222,103 +234,6 @@ export interface MovieCollection {
   cover_poster?: string | null;
 }
 
-// -------------------------------------------------------------
-// Blend (Collaboration) Types
-// -------------------------------------------------------------
-
-export interface BlendMemberMoviePref {
-  tmdb_id: number;
-  title: string;
-  poster_path: string | null;
-  release_year: string | null;
-  genres: string[];
-  director?: string;
-  cast?: string[];
-  watched: boolean;
-  rating?: number | null;
-}
-
-export interface BlendMember {
-  id: string;
-  name: string;
-  avatar?: string;
-  color?: string; // e.g. "amber", "emerald", "sky", "violet", "rose"
-  isOwner?: boolean;
-  joinedAt: string;
-  personalMovies?: BlendMemberMoviePref[];
-}
-
-export interface BlendMovieRating {
-  memberId: string;
-  memberName: string;
-  rating: number; // 1-10 scale (or 0.5-5 mapped to 1-10)
-  ratedAt: string;
-}
-
-export interface BlendMovie {
-  id: string; // unique entry id in blend
-  tmdb_id: number;
-  title: string;
-  poster_path: string | null;
-  backdrop_path?: string | null;
-  release_year: string | null;
-  media_type?: "movie" | "tv" | "game" | "anime";
-  genres: string[];
-  platforms: string[];
-  runtime?: string;
-  director?: string;
-  cast?: string[];
-  vote_average?: number;
-  
-  addedByMemberId: string;
-  addedByMemberName: string;
-  addedAt: string;
-  
-  wantedByMemberIds: string[]; // array of member IDs who marked want to watch
-  
-  watchedTogether: boolean;
-  watchedDate: string | null;
-  ratings: Record<string, BlendMovieRating>; // memberId -> rating
-  notes?: string;
-}
-
-export interface Blend {
-  id: string;
-  name: string;
-  emoji: string;
-  inviteCode: string;
-  ownerId: string;
-  members: BlendMember[];
-  movies: BlendMovie[];
-  createdAt: string;
-  updatedAt: string;
-  description?: string;
-}
-
-export interface BlendTasteStats {
-  matchPercentage: number;
-  sharedMoviesCount: number;
-  totalUniqueMovies: number;
-  memberCounts: Record<string, { total: number; name: string }>;
-  commonGenres: { genre: string; count: number; synergy: number }[];
-  commonDirectors: { name: string; count: number; movies: string[] }[];
-  commonActors: { name: string; count: number; movies: string[] }[];
-  sharedFavorites: {
-    title: string;
-    poster_path: string | null;
-    release_year: string | null;
-    ratings: { memberName: string; rating: number }[];
-    avgRating: number;
-  }[];
-  biggestDisagreements: {
-    title: string;
-    poster_path: string | null;
-    release_year: string | null;
-    ratings: { memberName: string; rating: number }[];
-    diff: number;
-  }[];
-}
-
 export interface BucklistBackupData {
   version: string;
   appName?: string;
@@ -327,7 +242,6 @@ export interface BucklistBackupData {
   gamesWatchlist?: WatchlistMovie[];
   appMode?: AppMode;
   collections?: MovieCollection[];
-  blends?: Blend[];
   tvProgress?: Record<
     number,
     {

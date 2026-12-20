@@ -126,6 +126,21 @@ export function saveLocalWatchlist(items: WatchlistMovie[]): void {
   }
 }
 
+export function isInvalidWatchlistItem(item: unknown): boolean {
+  if (!item || typeof item !== "object") return true;
+  const candidate = item as Record<string, unknown>;
+  if (typeof candidate.id !== "string" || !candidate.id.trim()) return true;
+  if (typeof candidate.title !== "string" || !candidate.title.trim()) return true;
+  if (
+    candidate.tmdb_id === undefined ||
+    candidate.tmdb_id === null ||
+    Number.isNaN(Number(candidate.tmdb_id))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function getLocalTvProgress(): TvProgressMap {
   try {
     const raw = localStorage.getItem(TV_PROGRESS_KEY);
@@ -196,25 +211,6 @@ export type TimelinePeriod = "month" | "week" | "year";
 const TOWATCH_VIEW_MODE_KEY = "bucklist_towatch_view_mode_v2";
 const WATCHED_VIEW_MODE_KEY = "bucklist_watched_view_mode_v2";
 const TIMELINE_PERIOD_KEY = "bucklist_timeline_period_v1";
-const BLEND_ENABLED_KEY = "bucklist_blend_enabled_v1";
-
-export function getLocalBlendEnabled(): boolean {
-  try {
-    const raw = localStorage.getItem(BLEND_ENABLED_KEY);
-    if (raw === "true") return true;
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-export function saveLocalBlendEnabled(enabled: boolean): void {
-  try {
-    localStorage.setItem(BLEND_ENABLED_KEY, enabled ? "true" : "false");
-  } catch {
-    // ignore
-  }
-}
 
 export function getLocalToWatchViewMode(): ToWatchViewMode {
   try {

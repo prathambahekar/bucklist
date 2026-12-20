@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  X,
   RotateCcw,
   ChevronDown,
   ChevronUp,
@@ -16,6 +15,7 @@ import {
   type WatchedCategory,
   type TimelinePeriod,
   type AppMode,
+  type GamePlayStatus,
   PRIORITY_CONFIGS,
   PRIORITY_ORDER,
   getPriorityLabel,
@@ -25,7 +25,7 @@ import { getPlatformAccentTheme } from "./OttBadge";
 interface FilterDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  tab: "towatch" | "watched" | "blend" | "settings";
+  tab: "towatch" | "watched" | "settings";
   appMode?: AppMode;
   selectedPriorityFilter: PriorityLevel | "all";
   onSelectPriority: (priority: PriorityLevel | "all") => void;
@@ -56,6 +56,15 @@ interface FilterDrawerProps {
   allGenres: string[];
   selectedGenre: string | null;
   onSelectGenre: (genre: string | null) => void;
+  selectedPlayStatus?: GamePlayStatus | "all";
+  onSelectPlayStatus?: (status: GamePlayStatus | "all") => void;
+  playStatusCounts?: {
+    all: number;
+    backlog: number;
+    playing: number;
+    beaten: number;
+    dropped: number;
+  };
   onResetFilters: () => void;
   hasActiveFilters: boolean;
 }
@@ -83,32 +92,32 @@ export function FilterDrawer({
   allGenres,
   selectedGenre,
   onSelectGenre,
+  selectedPlayStatus = "all",
+  onSelectPlayStatus,
+  playStatusCounts = { all: 0, backlog: 0, playing: 0, beaten: 0, dropped: 0 },
   onResetFilters,
   hasActiveFilters,
 }: FilterDrawerProps) {
-  // Section expand/collapse state
   const [isPriorityOpen, setIsPriorityOpen] = useState(true);
+  const [isPlayStatusOpen, setIsPlayStatusOpen] = useState(true);
   const [isCategoryOpen, setIsCategoryOpen] = useState(true);
   const [isTimelinePeriodOpen, setIsTimelinePeriodOpen] = useState(true);
   const [isSortOpen, setIsSortOpen] = useState(true);
   const [isPlatformOpen, setIsPlatformOpen] = useState(true);
   const [isGenreOpen, setIsGenreOpen] = useState(true);
 
-  // Mobile "Show more" state for platforms and genres
   const [showAllPlatformsMobile, setShowAllPlatformsMobile] = useState(false);
   const [showAllGenresMobile, setShowAllGenresMobile] = useState(false);
 
   if (!isOpen) return null;
 
-  // Number of items to show on mobile before "Show more"
-  const MOBILE_PLATFORMS_LIMIT = 4;
-  const MOBILE_GENRES_LIMIT = 5;
+  const MOBILE_PLATFORMS_LIMIT = 5;
+  const MOBILE_GENRES_LIMIT = 6;
 
   const visiblePlatformsMobile = showAllPlatformsMobile
     ? allPlatforms
     : allPlatforms.slice(0, MOBILE_PLATFORMS_LIMIT);
 
-  // Ensure if an item is selected on mobile, it remains visible even if outside first 4
   const finalMobilePlatforms = showAllPlatformsMobile
     ? allPlatforms
     : selectedPlatform && !visiblePlatformsMobile.includes(selectedPlatform)
@@ -125,30 +134,50 @@ export function FilterDrawer({
     ? [...visibleGenresMobile, selectedGenre]
     : visibleGenresMobile;
 
+  const chipIdleStyle: React.CSSProperties = {
+    backgroundColor: "var(--surface2)",
+    color: "var(--text-2)",
+  };
+
+  const brandActiveStyle: React.CSSProperties = {
+    backgroundColor: "var(--brand)",
+    color: "var(--brand-fg)",
+    boxShadow: "0 2px 10px var(--brand-shadow)",
+  };
+
+  const neutralActiveStyle: React.CSSProperties = {
+    backgroundColor: "var(--accent)",
+    color: "var(--accent-contrast)",
+  };
+
   return (
     <div
       id="filter-drawer-backdrop"
-      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[65] flex items-end sm:items-center justify-center p-0 sm:p-4 transition-all duration-200"
+      className="fixed inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm z-[65] flex items-end sm:items-center justify-center p-0 sm:p-4 transition-all duration-200"
       onClick={onClose}
     >
       <div
         id="filter-drawer"
-        className="w-full max-w-lg bg-zinc-950/95 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] sm:max-h-[88vh] border border-zinc-800/40 backdrop-blur-2xl animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:fade-in sm:zoom-in-95 duration-200"
+        className="w-full max-w-lg rounded-t-[28px] sm:rounded-3xl overflow-hidden flex flex-col max-h-[88dvh] border apple-glass-strong animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:fade-in sm:zoom-in-95 duration-200"
+        style={{
+          borderColor: "var(--border)",
+          boxShadow: "var(--shadow-lg)",
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Mobile handle indicator */}
-        <div className="pt-3 pb-1 flex justify-center sm:hidden shrink-0">
-          <div className="w-12 h-1.5 bg-zinc-700/60 rounded-full" />
+        {/* Mobile grabber */}
+        <div className="pt-2.5 pb-1 flex justify-center sm:hidden shrink-0">
+          <div className="w-10 h-1 rounded-full" style={{ backgroundColor: "var(--surface3)" }} />
         </div>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 pt-2.5 sm:pt-6 pb-2.5 shrink-0">
+        <div className="flex items-center justify-between px-5 sm:px-6 pt-2.5 sm:pt-5 pb-3 shrink-0">
           <div className="flex items-center gap-2">
-            <h3 className="text-base sm:text-base font-bold text-zinc-100 tracking-tight">
-              Filters & Sorting
+            <h3 className="text-base font-bold tracking-tight" style={{ color: "var(--text)" }}>
+              Filters & Sort
             </h3>
             {hasActiveFilters && (
-              <span className="w-2 h-2 rounded-full bg-amber-400" />
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--brand)" }} />
             )}
           </div>
 
@@ -158,9 +187,13 @@ export function FilterDrawer({
                 type="button"
                 id="reset-all-filters-btn"
                 onClick={onResetFilters}
-                className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 transition-colors font-medium cursor-pointer"
+                className="inline-flex items-center gap-1 h-[34px] text-xs px-3 rounded-full transition-colors font-medium cursor-pointer active:scale-95"
+                style={{
+                  backgroundColor: "var(--surface2)",
+                  color: "var(--text-2)",
+                }}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
               </button>
             )}
@@ -168,7 +201,8 @@ export function FilterDrawer({
               type="button"
               id="apply-filter-drawer-btn"
               onClick={onClose}
-              className="px-4 py-1.5 rounded-full bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs sm:text-xs transition-colors cursor-pointer ml-1 shadow-sm"
+              className="h-[34px] px-4 rounded-full font-semibold text-xs transition-all hover:opacity-90 active:scale-95 cursor-pointer"
+              style={brandActiveStyle}
             >
               Done
             </button>
@@ -176,53 +210,34 @@ export function FilterDrawer({
         </div>
 
         {/* Content Body */}
-        <div className="px-5 sm:px-6 py-3.5 space-y-4 sm:space-y-5 overflow-y-auto">
+        <div className="px-5 sm:px-6 py-3 space-y-5 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           {/* Priority Section */}
           {tab === "towatch" && (
-            <div id="drawer-priority-group" className="space-y-2">
+            <div id="drawer-priority-group" className="space-y-2.5">
               <button
                 type="button"
                 id="toggle-priority-collapse-btn"
                 onClick={() => setIsPriorityOpen(!isPriorityOpen)}
-                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider text-zinc-400 uppercase hover:text-zinc-200 transition-colors cursor-pointer group"
+                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase transition-colors cursor-pointer"
+                style={{ color: "var(--text-3)" }}
               >
-                <div className="flex items-center gap-1.5">
-                  <span>Priority</span>
-                  {selectedPriorityFilter !== "all" && (
-                    <span className="text-[10px] lowercase bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded-full font-medium">
-                      {getPriorityLabel(selectedPriorityFilter, appMode)}
-                    </span>
-                  )}
-                </div>
-                <div className="text-zinc-500 group-hover:text-zinc-300 transition-transform">
-                  {isPriorityOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </div>
+                <span>Priority</span>
+                {isPriorityOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
 
               {isPriorityOpen && (
                 <div className="flex flex-wrap gap-2 animate-in fade-in duration-150">
-                  {/* All Option */}
                   <button
                     type="button"
                     id="drawer-filter-priority-all"
                     onClick={() => onSelectPriority("all")}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      selectedPriorityFilter === "all"
-                        ? appMode === "gaming"
-                          ? "bg-emerald-400 text-zinc-950 font-bold shadow-xs"
-                          : "bg-amber-400 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                    style={selectedPriorityFilter === "all" ? brandActiveStyle : chipIdleStyle}
                   >
                     <span>All</span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                      selectedPriorityFilter === "all" ? "bg-zinc-950/20 text-zinc-950" : "bg-zinc-800 text-zinc-400"
-                    }`}>
-                      {priorityCounts.all}
-                    </span>
+                    <span className="text-[11px] opacity-65 tabular-nums">{priorityCounts.all}</span>
                   </button>
 
-                  {/* Priority Levels */}
                   {PRIORITY_ORDER.map((lvl) => {
                     const cfg = PRIORITY_CONFIGS[lvl];
                     const count = priorityCounts[lvl];
@@ -235,18 +250,14 @@ export function FilterDrawer({
                         type="button"
                         id={`drawer-filter-priority-${lvl}`}
                         onClick={() => onSelectPriority(isSelected ? "all" : lvl)}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                          isSelected
-                            ? `${cfg.badgeBg} ${cfg.badgeText} ring-1 ring-current/40 shadow-xs font-bold`
-                            : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
+                        className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95 ${
+                          isSelected ? `${cfg.badgeBg} ${cfg.badgeText} ${cfg.badgeBorder} font-semibold` : "hover:opacity-90"
                         }`}
+                        style={!isSelected ? chipIdleStyle : undefined}
                       >
+                        <span className={`w-[5px] h-[5px] rounded-full shrink-0 ${cfg.dotBg}`} />
                         <span>{dynamicLabel}</span>
-                        <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                          isSelected ? "bg-zinc-950/30 text-current" : "bg-zinc-800 text-zinc-400"
-                        }`}>
-                          {count}
-                        </span>
+                        <span className="text-[11px] opacity-60 tabular-nums">{count}</span>
                       </button>
                     );
                   })}
@@ -255,243 +266,169 @@ export function FilterDrawer({
             </div>
           )}
 
-          {/* Watched Tab: Category Selection (All / Movies / Series / Anime) */}
-          {tab === "watched" && onSelectWatchedCategory && (
-            <div id="drawer-watched-category-group" className="space-y-2">
+          {/* Gaming Mode: Play Status Filter */}
+          {appMode === "gaming" && onSelectPlayStatus && (tab === "towatch" || tab === "watched") && (
+            <div id="drawer-play-status-group" className="space-y-2.5">
+              <button
+                type="button"
+                id="toggle-play-status-collapse-btn"
+                onClick={() => setIsPlayStatusOpen(!isPlayStatusOpen)}
+                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
+                style={{ color: "var(--text-3)" }}
+              >
+                <span>Play Status</span>
+                {isPlayStatusOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+
+              {isPlayStatusOpen && (
+                <div className="flex flex-wrap gap-2 animate-in fade-in duration-150">
+                  {(tab === "towatch"
+                    ? ([
+                        { id: "all", label: "All", count: playStatusCounts.all },
+                        { id: "backlog", label: "Backlog", count: playStatusCounts.backlog },
+                        { id: "playing", label: "Playing", count: playStatusCounts.playing },
+                        { id: "dropped", label: "Dropped", count: playStatusCounts.dropped },
+                      ] as const)
+                    : ([
+                        { id: "all", label: "All" },
+                        { id: "beaten", label: "Beaten" },
+                        { id: "dropped", label: "Dropped" },
+                      ] as const)
+                  ).map((st) => {
+                    const active = selectedPlayStatus === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        id={`drawer-play-status-${st.id}`}
+                        onClick={() => onSelectPlayStatus(st.id)}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                        style={active ? brandActiveStyle : chipIdleStyle}
+                      >
+                        <span>{st.label}</span>
+                        {"count" in st && (
+                          <span className="text-[11px] opacity-65 tabular-nums">{st.count}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Watched Tab: Media Type (Cinema Mode Only) */}
+          {appMode !== "gaming" && tab === "watched" && onSelectWatchedCategory && (
+            <div id="drawer-watched-category-group" className="space-y-2.5">
               <button
                 type="button"
                 id="toggle-category-collapse-btn"
                 onClick={() => setIsCategoryOpen(!isCategoryOpen)}
-                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider text-zinc-400 uppercase hover:text-zinc-200 transition-colors cursor-pointer group"
+                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
+                style={{ color: "var(--text-3)" }}
               >
-                <div className="flex items-center gap-1.5">
-                  <span>Media Type</span>
-                  {watchedCategory !== "all" && (
-                    <span className="text-[10px] capitalize bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded-full font-medium">
-                      {watchedCategory}
-                    </span>
-                  )}
-                </div>
-                <div className="text-zinc-500 group-hover:text-zinc-300 transition-transform">
-                  {isCategoryOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </div>
+                <span>Type</span>
+                {isCategoryOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
 
               {isCategoryOpen && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 animate-in fade-in duration-150">
-                  <button
-                    type="button"
-                    id="drawer-watched-category-all"
-                    onClick={() => onSelectWatchedCategory("all")}
-                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      watchedCategory === "all"
-                        ? "bg-amber-400 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
-                  >
-                    <span>All</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        watchedCategory === "all"
-                          ? "bg-zinc-950/20 text-zinc-950"
-                          : "bg-zinc-800 text-zinc-400"
-                      }`}
-                    >
-                      {watchedCounts.all}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="drawer-watched-category-movies"
-                    onClick={() => onSelectWatchedCategory("movies")}
-                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      watchedCategory === "movies"
-                        ? "bg-amber-400 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Film className="w-3.5 h-3.5 shrink-0" />
-                      <span>Movies</span>
-                    </div>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        watchedCategory === "movies"
-                          ? "bg-zinc-950/20 text-zinc-950"
-                          : "bg-zinc-800 text-zinc-400"
-                      }`}
-                    >
-                      {watchedCounts.movies}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="drawer-watched-category-series"
-                    onClick={() => onSelectWatchedCategory("series")}
-                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      watchedCategory === "series"
-                        ? "bg-amber-400 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Tv className="w-3.5 h-3.5 shrink-0" />
-                      <span>Series</span>
-                    </div>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        watchedCategory === "series"
-                          ? "bg-zinc-950/20 text-zinc-950"
-                          : "bg-zinc-800 text-zinc-400"
-                      }`}
-                    >
-                      {watchedCounts.series}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="drawer-watched-category-anime"
-                    onClick={() => onSelectWatchedCategory("anime")}
-                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      watchedCategory === "anime"
-                        ? "bg-amber-400 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span>Anime</span>
-                    </div>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        watchedCategory === "anime"
-                          ? "bg-zinc-950/20 text-zinc-950"
-                          : "bg-zinc-800 text-zinc-400"
-                      }`}
-                    >
-                      {watchedCounts.anime}
-                    </span>
-                  </button>
+                <div className="flex flex-wrap gap-2 animate-in fade-in duration-150">
+                  {(
+                    [
+                      { id: "all", label: "All", count: watchedCounts.all, icon: null },
+                      { id: "movies", label: "Movies", count: watchedCounts.movies, icon: Film },
+                      { id: "series", label: "Series", count: watchedCounts.series, icon: Tv },
+                      { id: "anime", label: "Anime", count: watchedCounts.anime, icon: Sparkles },
+                    ] as const
+                  ).map((cat) => {
+                    const Icon = cat.icon;
+                    const active = watchedCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        id={`drawer-watched-category-${cat.id}`}
+                        onClick={() => onSelectWatchedCategory(cat.id)}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                        style={active ? brandActiveStyle : chipIdleStyle}
+                      >
+                        {Icon && <Icon className="w-3.5 h-3.5 shrink-0 opacity-85" />}
+                        <span>{cat.label}</span>
+                        <span className="text-[11px] opacity-65 tabular-nums">{cat.count}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
           )}
 
-          {/* Watched Tab: Timeline Grouping Period */}
+          {/* Watched Tab: Timeline Grouping */}
           {tab === "watched" && onChangeTimelinePeriod && (
-            <div id="drawer-timeline-period-group" className="space-y-2">
+            <div id="drawer-timeline-period-group" className="space-y-2.5">
               <button
                 type="button"
                 id="toggle-timeline-period-collapse-btn"
                 onClick={() => setIsTimelinePeriodOpen(!isTimelinePeriodOpen)}
-                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider text-zinc-400 uppercase hover:text-zinc-200 transition-colors cursor-pointer group"
+                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
+                style={{ color: "var(--text-3)" }}
               >
-                <div className="flex items-center gap-1.5">
-                  <span>Timeline Grouping</span>
-                  <span className="text-[10px] capitalize text-zinc-500 font-normal">
-                    {timelinePeriod}
-                  </span>
-                </div>
-                <div className="text-zinc-500 group-hover:text-zinc-300 transition-transform">
-                  {isTimelinePeriodOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </div>
+                <span>Timeline</span>
+                {isTimelinePeriodOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
 
               {isTimelinePeriodOpen && (
-                <div className="grid grid-cols-3 gap-2 animate-in fade-in duration-150">
-                  <button
-                    type="button"
-                    id="drawer-timeline-period-month"
-                    onClick={() => onChangeTimelinePeriod("month")}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      timelinePeriod === "month"
-                        ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
-                  >
-                    <Calendar className="w-3.5 h-3.5" />
-                    <span>Month</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="drawer-timeline-period-week"
-                    onClick={() => onChangeTimelinePeriod("week")}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      timelinePeriod === "week"
-                        ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
-                  >
-                    <CalendarRange className="w-3.5 h-3.5" />
-                    <span>Week</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="drawer-timeline-period-year"
-                    onClick={() => onChangeTimelinePeriod("year")}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      timelinePeriod === "year"
-                        ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                        : "bg-zinc-900/90 hover:bg-zinc-850 text-zinc-300 border border-zinc-800/50"
-                    }`}
-                  >
-                    <CalendarDays className="w-3.5 h-3.5" />
-                    <span>Year</span>
-                  </button>
+                <div className="flex flex-wrap gap-2 animate-in fade-in duration-150">
+                  {(
+                    [
+                      { id: "month", label: "Month", icon: Calendar },
+                      { id: "week", label: "Week", icon: CalendarRange },
+                      { id: "year", label: "Year", icon: CalendarDays },
+                    ] as const
+                  ).map((tp) => {
+                    const Icon = tp.icon;
+                    const active = timelinePeriod === tp.id;
+                    return (
+                      <button
+                        key={tp.id}
+                        type="button"
+                        id={`drawer-timeline-period-${tp.id}`}
+                        onClick={() => onChangeTimelinePeriod(tp.id)}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                        style={active ? neutralActiveStyle : chipIdleStyle}
+                      >
+                        <Icon className="w-3.5 h-3.5 opacity-80" />
+                        <span>{tp.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
           )}
 
-          {/* Sort Selection (Available for both To-Watch and Watched tabs) */}
+          {/* Sort Selection */}
           {(tab === "towatch" || tab === "watched") && (
-            <div id="drawer-sort-group" className="space-y-2">
+            <div id="drawer-sort-group" className="space-y-2.5">
               <button
                 type="button"
                 id="toggle-sort-collapse-btn"
                 onClick={() => setIsSortOpen(!isSortOpen)}
-                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider text-zinc-400 uppercase hover:text-zinc-200 transition-colors cursor-pointer group"
+                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
+                style={{ color: "var(--text-3)" }}
               >
-                <div className="flex items-center gap-1.5">
-                  <span>SORT BY</span>
-                  <span className="text-[10px] lowercase text-zinc-500 font-normal">
-                    {tab === "towatch"
-                      ? toWatchSortBy === "priority"
-                        ? "priority"
-                        : toWatchSortBy === "newest"
-                        ? "recently added"
-                        : toWatchSortBy === "release"
-                        ? "release year"
-                        : "title"
-                      : watchedSortBy === "priority"
-                      ? "priority"
-                      : watchedSortBy === "rating"
-                      ? "rating"
-                      : watchedSortBy === "newest"
-                      ? "recently watched"
-                      : watchedSortBy === "release"
-                      ? "release year"
-                      : "title"}
-                  </span>
-                </div>
-                <div className="text-zinc-500 group-hover:text-zinc-300 transition-transform">
-                  {isSortOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </div>
+                <span>Sort</span>
+                {isSortOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
 
               {isSortOpen && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 animate-in fade-in duration-150">
+                <div className="flex flex-wrap gap-2 animate-in fade-in duration-150">
                   {tab === "towatch"
                     ? [
-                        { id: "priority", label: "Priority (High → Low)" },
-                        { id: "newest", label: "Recently Added" },
-                        { id: "release", label: "Release Year" },
-                        { id: "title", label: "Title (A - Z)" },
+                        { id: "priority", label: "Priority" },
+                        { id: "newest", label: "Recent" },
+                        { id: "release", label: "Year" },
+                        { id: "title", label: "A–Z" },
                       ].map((s) => {
                         const active = toWatchSortBy === s.id;
                         return (
@@ -500,22 +437,19 @@ export function FilterDrawer({
                             type="button"
                             id={`drawer-sort-${s.id}`}
                             onClick={() => onChangeToWatchSortBy(s.id as any)}
-                            className={`px-3 py-2 rounded-xl text-xs font-medium transition-all text-center cursor-pointer ${
-                              active
-                                ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                                : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800/50"
-                            }`}
+                            className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                            style={active ? neutralActiveStyle : chipIdleStyle}
                           >
                             {s.label}
                           </button>
                         );
                       })
                     : [
-                        { id: "priority", label: "Priority (High → Low)" },
-                        { id: "newest", label: "Recently Added" },
-                        { id: "rating", label: "Rating (High → Low)" },
-                        { id: "release", label: "Release Year" },
-                        { id: "title", label: "Title (A - Z)" },
+                        { id: "priority", label: "Priority" },
+                        { id: "newest", label: "Recent" },
+                        { id: "rating", label: "Rating" },
+                        { id: "release", label: "Year" },
+                        { id: "title", label: "A–Z" },
                       ].map((s) => {
                         const active = watchedSortBy === s.id;
                         return (
@@ -524,11 +458,8 @@ export function FilterDrawer({
                             type="button"
                             id={`drawer-watched-sort-${s.id}`}
                             onClick={() => onChangeWatchedSortBy && onChangeWatchedSortBy(s.id as any)}
-                            className={`px-3 py-2 rounded-xl text-xs font-medium transition-all text-center cursor-pointer ${
-                              active
-                                ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                                : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800/50"
-                            }`}
+                            className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                            style={active ? neutralActiveStyle : chipIdleStyle}
                           >
                             {s.label}
                           </button>
@@ -539,32 +470,27 @@ export function FilterDrawer({
             </div>
           )}
 
-          {/* OTT Platforms Filter */}
+          {/* Platforms Filter */}
           {allPlatforms.length > 0 && (
-            <div id="drawer-platform-group" className="space-y-2">
+            <div id="drawer-platform-group" className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <button
                   type="button"
                   id="toggle-platform-collapse-btn"
                   onClick={() => setIsPlatformOpen(!isPlatformOpen)}
-                  className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase hover:text-zinc-200 transition-colors cursor-pointer group"
+                  className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
+                  style={{ color: "var(--text-3)" }}
                 >
-                  <span>{appMode === "gaming" ? "Gaming Platform" : "Streaming Platform"}</span>
-                  {selectedPlatform && (
-                    <span className="text-[10px] lowercase bg-zinc-800 text-zinc-200 px-1.5 py-0.2 rounded-full font-medium">
-                      {selectedPlatform}
-                    </span>
-                  )}
-                  <span className="text-zinc-500 group-hover:text-zinc-300">
-                    {isPlatformOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </span>
+                  <span>{appMode === "gaming" ? "Platform" : "Streaming"}</span>
+                  {isPlatformOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
 
                 {selectedPlatform && (
                   <button
                     type="button"
                     onClick={() => onSelectPlatform(null)}
-                    className="text-xs text-zinc-400 hover:text-zinc-200 underline cursor-pointer"
+                    className="text-[11px] font-medium cursor-pointer hover:opacity-80"
+                    style={{ color: "var(--brand-text)" }}
                   >
                     Clear
                   </button>
@@ -573,17 +499,13 @@ export function FilterDrawer({
 
               {isPlatformOpen && (
                 <div className="space-y-2 animate-in fade-in duration-150">
-                  {/* Desktop view: show all platforms */}
                   <div className="hidden sm:flex sm:flex-wrap sm:gap-2">
                     <button
                       type="button"
                       id="drawer-platform-all"
                       onClick={() => onSelectPlatform(null)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                        selectedPlatform === null
-                          ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                          : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800/50"
-                      }`}
+                      className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                      style={selectedPlatform === null ? neutralActiveStyle : chipIdleStyle}
                     >
                       All
                     </button>
@@ -594,31 +516,27 @@ export function FilterDrawer({
                         <button
                           key={p}
                           type="button"
-                          id={`drawer-platform-${p.replace(/\s+/g, '-').toLowerCase()}`}
+                          id={`drawer-platform-${p.replace(/\s+/g, "-").toLowerCase()}`}
                           onClick={() => onSelectPlatform(active ? null : p)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
-                            active
-                              ? `${theme.bg} ${theme.text} ring-1.5 ring-current shadow-xs font-bold`
-                              : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-800/50"
+                          className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
+                            active ? `${theme.bg} ${theme.text} ${theme.border} font-semibold` : "hover:opacity-90"
                           }`}
+                          style={!active ? chipIdleStyle : undefined}
                         >
-                          {p}
+                          <span className={`w-[5px] h-[5px] rounded-full shrink-0 ${theme.dot}`} />
+                          <span>{p}</span>
                         </button>
                       );
                     })}
                   </div>
 
-                  {/* Mobile view: top badges + "show more" */}
                   <div className="flex sm:hidden flex-wrap gap-2">
                     <button
                       type="button"
                       id="drawer-platform-all-mobile"
                       onClick={() => onSelectPlatform(null)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                        selectedPlatform === null
-                          ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                          : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800/50"
-                      }`}
+                      className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                      style={selectedPlatform === null ? neutralActiveStyle : chipIdleStyle}
                     >
                       All
                     </button>
@@ -629,15 +547,15 @@ export function FilterDrawer({
                         <button
                           key={p}
                           type="button"
-                          id={`drawer-platform-mobile-${p.replace(/\s+/g, '-').toLowerCase()}`}
+                          id={`drawer-platform-mobile-${p.replace(/\s+/g, "-").toLowerCase()}`}
                           onClick={() => onSelectPlatform(active ? null : p)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
-                            active
-                              ? `${theme.bg} ${theme.text} ring-1.5 ring-current shadow-xs font-bold`
-                              : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-800/50"
+                          className={`inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
+                            active ? `${theme.bg} ${theme.text} ${theme.border} font-semibold` : "hover:opacity-90"
                           }`}
+                          style={!active ? chipIdleStyle : undefined}
                         >
-                          {p}
+                          <span className={`w-[5px] h-[5px] rounded-full shrink-0 ${theme.dot}`} />
+                          <span>{p}</span>
                         </button>
                       );
                     })}
@@ -647,9 +565,13 @@ export function FilterDrawer({
                         type="button"
                         id="toggle-more-platforms-mobile-btn"
                         onClick={() => setShowAllPlatformsMobile(!showAllPlatformsMobile)}
-                        className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 transition-all cursor-pointer"
+                        className="min-h-[34px] px-3 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                        style={{
+                          backgroundColor: "var(--brand-soft)",
+                          color: "var(--brand-text)",
+                        }}
                       >
-                        {showAllPlatformsMobile ? "Show less" : `+${allPlatforms.length - finalMobilePlatforms.length} more`}
+                        {showAllPlatformsMobile ? "Less" : `+${allPlatforms.length - finalMobilePlatforms.length}`}
                       </button>
                     )}
                   </div>
@@ -660,30 +582,25 @@ export function FilterDrawer({
 
           {/* Genre Filter */}
           {allGenres.length > 0 && (
-            <div id="drawer-genre-group" className="space-y-2 pb-4 sm:pb-4">
+            <div id="drawer-genre-group" className="space-y-2.5 pb-2">
               <div className="flex items-center justify-between">
                 <button
                   type="button"
                   id="toggle-genre-collapse-btn"
                   onClick={() => setIsGenreOpen(!isGenreOpen)}
-                  className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase hover:text-zinc-200 transition-colors cursor-pointer group"
+                  className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
+                  style={{ color: "var(--text-3)" }}
                 >
                   <span>Genre</span>
-                  {selectedGenre && (
-                    <span className="text-[10px] lowercase bg-zinc-800 text-zinc-200 px-1.5 py-0.2 rounded-full font-medium">
-                      {selectedGenre}
-                    </span>
-                  )}
-                  <span className="text-zinc-500 group-hover:text-zinc-300">
-                    {isGenreOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </span>
+                  {isGenreOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
 
                 {selectedGenre && (
                   <button
                     type="button"
                     onClick={() => onSelectGenre(null)}
-                    className="text-xs text-zinc-400 hover:text-zinc-200 underline cursor-pointer"
+                    className="text-[11px] font-medium cursor-pointer hover:opacity-80"
+                    style={{ color: "var(--brand-text)" }}
                   >
                     Clear
                   </button>
@@ -692,17 +609,13 @@ export function FilterDrawer({
 
               {isGenreOpen && (
                 <div className="space-y-2 animate-in fade-in duration-150">
-                  {/* Desktop view: full wrapped badge list */}
-                  <div className="hidden sm:flex sm:flex-wrap sm:gap-2 max-h-36 overflow-y-auto pr-1 scrollbar-none">
+                  <div className="hidden sm:flex sm:flex-wrap sm:gap-2 max-h-40 overflow-y-auto pr-1">
                     <button
                       type="button"
                       id="drawer-genre-all"
                       onClick={() => onSelectGenre(null)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                        selectedGenre === null
-                          ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                          : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800/50"
-                      }`}
+                      className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                      style={selectedGenre === null ? neutralActiveStyle : chipIdleStyle}
                     >
                       All
                     </button>
@@ -712,13 +625,10 @@ export function FilterDrawer({
                         <button
                           key={g}
                           type="button"
-                          id={`drawer-genre-${g.replace(/\s+/g, '-').toLowerCase()}`}
+                          id={`drawer-genre-${g.replace(/\s+/g, "-").toLowerCase()}`}
                           onClick={() => onSelectGenre(active ? null : g)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                            active
-                              ? "bg-amber-400 text-zinc-950 font-bold shadow-xs"
-                              : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-800/50"
-                          }`}
+                          className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                          style={active ? brandActiveStyle : chipIdleStyle}
                         >
                           {g}
                         </button>
@@ -726,17 +636,13 @@ export function FilterDrawer({
                     })}
                   </div>
 
-                  {/* Mobile view: top badges + "show more" */}
                   <div className="flex sm:hidden flex-wrap gap-2">
                     <button
                       type="button"
                       id="drawer-genre-all-mobile"
                       onClick={() => onSelectGenre(null)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                        selectedGenre === null
-                          ? "bg-zinc-100 text-zinc-950 font-bold shadow-xs"
-                          : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800/50"
-                      }`}
+                      className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                      style={selectedGenre === null ? neutralActiveStyle : chipIdleStyle}
                     >
                       All
                     </button>
@@ -746,13 +652,10 @@ export function FilterDrawer({
                         <button
                           key={g}
                           type="button"
-                          id={`drawer-genre-mobile-${g.replace(/\s+/g, '-').toLowerCase()}`}
+                          id={`drawer-genre-mobile-${g.replace(/\s+/g, "-").toLowerCase()}`}
                           onClick={() => onSelectGenre(active ? null : g)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                            active
-                              ? "bg-amber-400 text-zinc-950 font-bold shadow-xs"
-                              : "bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-800/50"
-                          }`}
+                          className="min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                          style={active ? brandActiveStyle : chipIdleStyle}
                         >
                           {g}
                         </button>
@@ -764,9 +667,13 @@ export function FilterDrawer({
                         type="button"
                         id="toggle-more-genres-mobile-btn"
                         onClick={() => setShowAllGenresMobile(!showAllGenresMobile)}
-                        className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 transition-all cursor-pointer"
+                        className="min-h-[34px] px-3 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
+                        style={{
+                          backgroundColor: "var(--brand-soft)",
+                          color: "var(--brand-text)",
+                        }}
                       >
-                        {showAllGenresMobile ? "Show less" : `+${allGenres.length - finalMobileGenres.length} more`}
+                        {showAllGenresMobile ? "Less" : `+${allGenres.length - finalMobileGenres.length}`}
                       </button>
                     )}
                   </div>

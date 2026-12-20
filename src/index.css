@@ -1,6 +1,10 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Plus Jakarta Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
   --color-amber-50: #fefce8;
   --color-amber-100: #fef9c3;
   --color-amber-200: #fef08a;
@@ -16,188 +20,244 @@
   --color-gold-400: #facc15;
   --color-gold-500: #f5c518;
   --color-gold-600: #eab308;
+
+  --color-app-bg: var(--bg);
+  --color-app-surface: var(--surface);
+  --color-app-surface2: var(--surface2);
+  --color-app-surface3: var(--surface3);
+  --color-app-border: var(--border);
+  --color-app-border2: var(--border2);
+  --color-app-text: var(--text);
+  --color-app-text2: var(--text-2);
+  --color-app-text3: var(--text-3);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-fg: var(--brand-fg);
+  --color-brand-text: var(--brand-text);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-border: var(--brand-border);
 }
 
+/* =========================================================
+   APPLE HUMAN INTERFACE GUIDELINES — LIGHT MODE (Default)
+   ========================================================= */
 :root {
-  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --bg: #f8f9fa;
+  color-scheme: light;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Plus Jakarta Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+  /* Apple Grouped Backgrounds */
+  --bg: #f2f2f7;
   --surface: #ffffff;
-  --surface2: #f4f4f6;
-  --surface3: #eaeaee;
+  --surface2: #e5e5ea;
+  --surface3: #d1d1d6;
+  --glass: rgba(255, 255, 255, 0.78);
+  --glass-strong: rgba(255, 255, 255, 0.88);
   --card-surface: #ffffff;
-  --card-border: #e5e7eb;
-  --card-hover: #f9fafb;
-  --drawer-bg: #ffffff;
-  --border: #e5e7eb;
-  --border2: #d1d5db;
-  --text: #171717;
-  --text-2: #52525b;
-  --text-3: #71717a;
-  --accent: #18181b;
-  --accent-soft: rgba(24, 24, 27, 0.08);
-  --accent-dark: #09090b;
+  --card-border: rgba(60, 60, 67, 0.14);
+  --card-hover: #f9f9fb;
+  --drawer-bg: #f2f2f7;
+  --border: rgba(60, 60, 67, 0.14);
+  --border2: rgba(60, 60, 67, 0.24);
+  --hairline: rgba(60, 60, 67, 0.12);
+
+  /* Apple Label Hierarchy */
+  --text: #1c1c1e;
+  --text-2: #3c3c43;
+  --text-3: #6e6e73;
+
+  /* Neutral accent fallback */
+  --accent: #1c1c1e;
+  --accent-soft: rgba(28, 28, 30, 0.08);
+  --accent-dark: #000000;
   --accent-contrast: #ffffff;
-  --accent-gradient: linear-gradient(135deg, #27272a 0%, #18181b 50%, #09090b 100%);
-  --accent-gradient-soft: linear-gradient(135deg, rgba(24, 24, 27, 0.08) 0%, rgba(255, 255, 255, 0) 100%);
-  --accent-surface-gradient: linear-gradient(135deg, rgba(24, 24, 27, 0.08) 0%, rgba(255, 255, 255, 0.92) 100%);
-  --accent-border-soft: rgba(24, 24, 27, 0.10);
-  --credit: #2e7d32;
-  --credit-gradient: linear-gradient(135deg, #388e3c 0%, #1b5e20 100%);
-  --credit-bg: rgba(46, 125, 50, 0.08);
-  --credit-border: rgba(46, 125, 50, 0.22);
-  --credit-surface-gradient: linear-gradient(135deg, rgba(46,125,50,0.07) 0%, rgba(255,255,255,0.95) 100%);
-  --debit: #d32f2f;
-  --debit-gradient: linear-gradient(135deg, #e53935 0%, #b71c1c 100%);
-  --debit-bg: rgba(211, 47, 47, 0.08);
-  --debit-border: rgba(211, 47, 47, 0.22);
-  --debit-surface-gradient: linear-gradient(135deg, rgba(211,47,47,0.07) 0%, rgba(255,255,255,0.95) 100%);
+
+  /* Semantic Apple Colors (Light) */
+  --credit: #248a3d;
+  --credit-bg: rgba(52, 199, 89, 0.12);
+  --credit-border: rgba(36, 138, 61, 0.26);
+  --debit: #d70015;
+  --debit-bg: rgba(255, 59, 48, 0.10);
+  --debit-border: rgba(215, 0, 21, 0.22);
   --amber: #f5c518;
-  --amber-bg: rgba(245, 197, 24, 0.10);
-  --amber-border: rgba(245, 197, 24, 0.25);
-  --amber-surface-gradient: linear-gradient(135deg, rgba(245,197,24,0.10) 0%, rgba(255,255,255,0.95) 100%);
-  --info: #0288d1;
+  --amber-bg: rgba(245, 197, 24, 0.14);
+  --amber-border: rgba(202, 138, 4, 0.30);
+  --info: #007aff;
 
-  /* Typography Scale */
-  --fs-hero: 32px;
-  --fs-hero-sm: 28px;
-  --fs-xl: 20px;
-  --fs-lg: 16px;
-  --fs-md: 15px;
-  --fs-base: 14px;
-  --fs-sm: 13px;
-  --fs-xs: 12px;
-  --fs-caption: 11px;
+  /* Default Mode Brand: Cinema Yellow */
+  --brand: #f5c518;
+  --brand-hover: #eab308;
+  --brand-fg: #1c1c1e;
+  --brand-text: #8c5e00;
+  --brand-soft: rgba(245, 197, 24, 0.16);
+  --brand-border: rgba(180, 120, 0, 0.32);
+  --brand-shadow: rgba(234, 179, 8, 0.26);
 
-  /* Font Weights */
-  --fw-regular: 400;
-  --fw-medium: 500;
-  --fw-semibold: 600;
-  --fw-bold: 700;
-  --fw-heavy: 800;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.04);
+  --shadow-bar: 0 8px 32px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.04);
 
-  /* Corner Radii System */
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --radius-2xl: 28px;
-  --radius-full: 9999px;
-  --radius: 12px;
-  --card-radius: 16px;
-
-  /* Spacing Grid (4/8pt) */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
-
-  --shadow: 0 2px 8px rgba(0,0,0,.04), 0 1px 2px rgba(0,0,0,.02);
-  --shadow-lg: 0 12px 36px rgba(0,0,0,.08);
-  --sidebar-w: 240px;
-  --transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition: 0.2s cubic-bezier(0.25, 0.1, 0.25, 1);
+  --spring: 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* =========================================================
+   APPLE OLED DARK MODE — Pure Black + Deep Layered Surfaces
+   ========================================================= */
 [data-color-scheme="dark"],
 [data-theme="dark"],
 .dark {
-  --bg: #09090b;
-  --drawer-bg: #121214;
-  --surface: #141416;
-  --surface2: #18181b;
-  --surface3: #222328;
-  --card-surface: #141416;
-  --card-border: rgba(39, 39, 42, 0.7);
-  --card-hover: #18181b;
-  --border: rgba(39, 39, 42, 0.7);
-  --border2: rgba(63, 63, 70, 0.6);
-  --text: #ffffff;
-  --text-2: #d4d4d8;
-  --text-3: #71717a;
-  --accent: #f4f4f5;
-  --accent-soft: rgba(244, 244, 245, 0.12);
-  --accent-dark: #d4d4d8;
-  --accent-contrast: #09090b;
-  --accent-gradient: linear-gradient(135deg, #ffffff 0%, #f4f4f5 50%, #d4d4d8 100%);
-  --accent-gradient-soft: linear-gradient(135deg, rgba(244, 244, 245, 0.12) 0%, rgba(24, 24, 27, 0) 100%);
-  --accent-surface-gradient: linear-gradient(135deg, rgba(244, 244, 245, 0.12) 0%, rgba(24, 24, 27, 0.85) 100%);
-  --accent-border-soft: rgba(244, 244, 245, 0.12);
-  --credit: #34d399;
-  --credit-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  --credit-bg: rgba(52, 211, 153, 0.12);
-  --credit-border: rgba(52, 211, 153, 0.28);
-  --credit-surface-gradient: linear-gradient(135deg, rgba(52,211,153,0.14) 0%, rgba(20,21,25,0.92) 100%);
-  --debit: #f87171;
-  --debit-gradient: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
-  --debit-bg: rgba(248, 113, 113, 0.12);
-  --debit-border: rgba(248, 113, 113, 0.28);
-  --debit-surface-gradient: linear-gradient(135deg, rgba(248,113,113,0.14) 0%, rgba(20,21,25,0.92) 100%);
+  color-scheme: dark;
+
+  /* True OLED Black & Sleek Layered Surfaces */
+  --bg: #000000;
+  --surface: #121214;
+  --surface2: #1c1c1f;
+  --surface3: #2a2a2e;
+  --glass: rgba(14, 14, 16, 0.78);
+  --glass-strong: rgba(12, 12, 14, 0.90);
+  --card-surface: #121214;
+  --card-border: rgba(255, 255, 255, 0.08);
+  --card-hover: #19191c;
+  --drawer-bg: #0c0c0e;
+  --border: rgba(255, 255, 255, 0.08);
+  --border2: rgba(255, 255, 255, 0.14);
+  --hairline: rgba(255, 255, 255, 0.06);
+
+  /* Apple Dark Label Hierarchy */
+  --text: #f5f5f7;
+  --text-2: rgba(235, 235, 245, 0.76);
+  --text-3: rgba(235, 235, 245, 0.52);
+
+  --accent: #f5f5f7;
+  --accent-soft: rgba(245, 245, 247, 0.10);
+  --accent-dark: #ffffff;
+  --accent-contrast: #000000;
+
+  /* Semantic Apple Colors (Dark) */
+  --credit: #30d158;
+  --credit-bg: rgba(48, 209, 88, 0.14);
+  --credit-border: rgba(48, 209, 88, 0.30);
+  --debit: #ff453a;
+  --debit-bg: rgba(255, 69, 58, 0.14);
+  --debit-border: rgba(255, 69, 58, 0.30);
   --amber: #f5c518;
-  --amber-bg: rgba(245, 197, 24, 0.12);
-  --amber-border: rgba(245, 197, 24, 0.28);
-  --amber-surface-gradient: linear-gradient(135deg, rgba(245,197,24,0.14) 0%, rgba(20,21,25,0.92) 100%);
-  --info: #29b6f6;
-  --shadow: 0 2px 10px rgba(0,0,0,.6);
-  --shadow-lg: 0 12px 40px rgba(0,0,0,.8);
+  --amber-bg: rgba(245, 197, 24, 0.14);
+  --amber-border: rgba(245, 197, 24, 0.30);
+  --info: #0a84ff;
+
+  /* Default Mode Brand: Cinema Yellow (Dark) — unchanged */
+  --brand: #f5c518;
+  --brand-hover: #ffd60a;
+  --brand-fg: #111113;
+  --brand-text: #f5c518;
+  --brand-soft: rgba(245, 197, 24, 0.15);
+  --brand-border: rgba(245, 197, 24, 0.34);
+  --brand-shadow: rgba(245, 197, 24, 0.24);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.65), inset 0 0.5px 0 rgba(255, 255, 255, 0.05);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.72), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.88), 0 0 0 0.5px rgba(255, 255, 255, 0.09);
+  --shadow-bar: 0 14px 40px rgba(0, 0, 0, 0.82), 0 0 0 0.5px rgba(255, 255, 255, 0.11), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
 }
 
-[data-color-scheme="light"],
-[data-theme="light"] {
-  --bg: #f8f9fa;
-  --surface: #ffffff;
-  --surface2: #f4f4f6;
-  --surface3: #eaeaee;
-  --card-surface: #ffffff;
-  --card-border: #e5e7eb;
-  --card-hover: #f9fafb;
-  --drawer-bg: #ffffff;
-  --border: #e5e7eb;
-  --border2: #d1d5db;
-  --text: #171717;
-  --text-2: #52525b;
-  --text-3: #71717a;
-  --accent: #18181b;
-  --accent-soft: rgba(24, 24, 27, 0.08);
-  --accent-dark: #09090b;
-  --accent-contrast: #ffffff;
-  --accent-gradient: linear-gradient(135deg, #27272a 0%, #18181b 50%, #09090b 100%);
-  --accent-gradient-soft: linear-gradient(135deg, rgba(24, 24, 27, 0.08) 0%, rgba(255, 255, 255, 0) 100%);
-  --accent-surface-gradient: linear-gradient(135deg, rgba(24, 24, 27, 0.08) 0%, rgba(255, 255, 255, 0.92) 100%);
-  --accent-border-soft: rgba(24, 24, 27, 0.10);
-  --credit: #2e7d32;
-  --credit-gradient: linear-gradient(135deg, #388e3c 0%, #1b5e20 100%);
-  --credit-bg: rgba(46, 125, 50, 0.08);
-  --credit-border: rgba(46, 125, 50, 0.22);
-  --credit-surface-gradient: linear-gradient(135deg, rgba(46,125,50,0.07) 0%, rgba(255,255,255,0.95) 100%);
-  --debit: #d32f2f;
-  --debit-gradient: linear-gradient(135deg, #e53935 0%, #b71c1c 100%);
-  --debit-bg: rgba(211, 47, 47, 0.08);
-  --debit-border: rgba(211, 47, 47, 0.22);
-  --debit-surface-gradient: linear-gradient(135deg, rgba(211,47,47,0.07) 0%, rgba(255,255,255,0.95) 100%);
-  --amber: #f5c518;
-  --amber-bg: rgba(245, 197, 24, 0.10);
-  --amber-border: rgba(245, 197, 24, 0.25);
-  --amber-surface-gradient: linear-gradient(135deg, rgba(245,197,24,0.10) 0%, rgba(255,255,255,0.95) 100%);
-  --info: #0288d1;
-  --shadow: 0 2px 8px rgba(0,0,0,.04), 0 1px 2px rgba(0,0,0,.02);
-  --shadow-lg: 0 12px 36px rgba(0,0,0,.08);
+/* =========================================================
+   GAMING MODE — APPLE SYSTEM GREEN ACCENT
+   ========================================================= */
+[data-app-mode="gaming"] {
+  --brand: #28cd41;
+  --brand-hover: #22b838;
+  --brand-fg: #052e16;
+  --brand-text: #167a29;
+  --brand-soft: rgba(40, 205, 65, 0.14);
+  --brand-border: rgba(22, 122, 41, 0.30);
+  --brand-shadow: rgba(40, 205, 65, 0.25);
 }
 
+.dark[data-app-mode="gaming"],
+[data-theme="dark"][data-app-mode="gaming"] {
+  --brand: #30d158;
+  --brand-hover: #32e05e;
+  --brand-fg: #052e16;
+  --brand-text: #30d158;
+  --brand-soft: rgba(48, 209, 88, 0.15);
+  --brand-border: rgba(48, 209, 88, 0.34);
+  --brand-shadow: rgba(48, 209, 88, 0.24);
+}
+
+/* =========================================================
+   BASE & TYPOGRAPHY
+   ========================================================= */
 @layer base {
-  body {
-    background-color: #09090b;
-    color: #f4f4f5;
+  html {
+    background-color: var(--bg);
+    color: var(--text);
     font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
   }
 }
 
-/* Custom scrollbar */
+/* Apple Glass Materials */
+.apple-glass {
+  background-color: var(--glass);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+}
+
+.apple-glass-strong {
+  background-color: var(--glass-strong);
+  backdrop-filter: saturate(180%) blur(28px);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+}
+
+/* Subtle Apple Card Surface */
+.apple-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+}
+
+.apple-card-interactive {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+  transition: transform 0.2s cubic-bezier(0.25, 0.1, 0.25, 1),
+    box-shadow 0.2s cubic-bezier(0.25, 0.1, 0.25, 1),
+    border-color 0.2s cubic-bezier(0.25, 0.1, 0.25, 1),
+    background-color 0.2s ease;
+}
+
+.apple-card-interactive:hover {
+  border-color: var(--brand-border);
+  box-shadow: var(--shadow);
+}
+
+/* Subtle scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -205,10 +265,20 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: var(--border2);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: var(--text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

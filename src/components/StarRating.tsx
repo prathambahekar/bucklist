@@ -22,7 +22,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
 }) => {
   const [hoverValue, setHoverValue] = useState<number | null>(null);
 
-  const displayRating = hoverValue !== null ? hoverValue : (value || 0);
+  const displayRating = hoverValue !== null ? hoverValue : value || 0;
 
   const sizeClasses = {
     xs: "w-3 h-3",
@@ -73,8 +73,8 @@ export const StarRating: React.FC<StarRatingProps> = ({
             >
               {/* Background empty star */}
               <Star
-                className={`${starSize} text-zinc-700 transition-colors ${
-                  !readOnly ? "group-hover:text-zinc-600" : ""
+                className={`${starSize} text-[var(--surface3)] transition-colors ${
+                  !readOnly ? "group-hover:text-[var(--text-3)]" : ""
                 }`}
               />
 
@@ -86,7 +86,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
                 >
                   <Star
                     style={{ width: `${pxSize}px`, height: `${pxSize}px`, minWidth: `${pxSize}px` }}
-                    className="text-amber-400 fill-amber-400 shrink-0"
+                    className="text-[var(--brand)] fill-[var(--brand)] shrink-0"
                   />
                 </div>
               )}
@@ -124,7 +124,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
       </div>
 
       {showValueText && (displayRating > 0 || !readOnly) && (
-        <span className="text-xs font-bold text-amber-400 ml-1">
+        <span className="text-xs font-semibold tabular-nums text-[var(--brand-text)] ml-1">
           {displayRating > 0 ? `${displayRating.toFixed(displayRating % 1 === 0 ? 0 : 1)}★` : "Unrated"}
         </span>
       )}

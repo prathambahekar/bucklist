@@ -1,19 +1,19 @@
-import React, { useState, useRef, useEffect, ReactNode } from "react";
-import { Check, Trash2, Archive, Star } from "lucide-react";
+import React, { useState, useRef, ReactNode } from "react";
+import { Check, Trash2, Star } from "lucide-react";
 
 interface SwipeableMovieCardProps {
   id?: string;
   isWatched: boolean;
   disabled?: boolean;
-  onSwipeRight?: () => void; // Watched (if in towatch) or Re-rate (if in watched)
-  onSwipeLeft?: () => void;  // Remove/Delete
+  onSwipeRight?: () => void;
+  onSwipeLeft?: () => void;
   children: ReactNode;
   className?: string;
   rightActionLabel?: string;
   leftActionLabel?: string;
 }
 
-const SWIPE_THRESHOLD = 70; // px required to trigger action
+const SWIPE_THRESHOLD = 70;
 const MAX_SWIPE = 110;
 
 export function SwipeableMovieCard({
@@ -37,7 +37,6 @@ export function SwipeableMovieCard({
   const currentOffsetRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Sync ref with state
   currentOffsetRef.current = offsetX;
 
   const defaultRightLabel = isWatched ? "Rate" : "Watched";
@@ -58,24 +57,13 @@ export function SwipeableMovieCard({
     const diffX = touch.clientX - startXRef.current;
     const diffY = touch.clientY - startYRef.current;
 
-    // Detect if this is horizontal swipe vs vertical scroll
     if (isHorizontalSwipeRef.current === null) {
       if (Math.abs(diffX) > 8 || Math.abs(diffY) > 8) {
-        if (Math.abs(diffX) > Math.abs(diffY)) {
-          isHorizontalSwipeRef.current = true;
-        } else {
-          isHorizontalSwipeRef.current = false;
-        }
+        isHorizontalSwipeRef.current = Math.abs(diffX) > Math.abs(diffY);
       }
     }
 
     if (isHorizontalSwipeRef.current) {
-      // Prevent vertical scrolling when user is deliberately swiping card
-      if (e.cancelable) {
-        // e.preventDefault();
-      }
-
-      // Constrain dragging with resistance past max
       let clamped = diffX;
       if (diffX > MAX_SWIPE) {
         clamped = MAX_SWIPE + (diffX - MAX_SWIPE) * 0.2;
@@ -101,8 +89,6 @@ export function SwipeableMovieCard({
 
     const finalOffset = currentOffsetRef.current;
     if (finalOffset >= SWIPE_THRESHOLD && onSwipeRight) {
-      // Trigger Right Swipe Action (Mark as Watched)
-      // Visual feedback bump then trigger
       setOffsetX(80);
       setTimeout(() => {
         setOffsetX(0);
@@ -110,7 +96,6 @@ export function SwipeableMovieCard({
         onSwipeRight();
       }, 150);
     } else if (finalOffset <= -SWIPE_THRESHOLD && onSwipeLeft) {
-      // Trigger Left Swipe Action (Delete/Remove)
       setOffsetX(-80);
       setTimeout(() => {
         setOffsetX(0);
@@ -118,7 +103,6 @@ export function SwipeableMovieCard({
         onSwipeLeft();
       }, 150);
     } else {
-      // Reset position with smooth animation
       setOffsetX(0);
       setSwipingAction(null);
     }
@@ -133,7 +117,6 @@ export function SwipeableMovieCard({
     isHorizontalSwipeRef.current = null;
   };
 
-  // Determine reveal background colors based on swipe direction
   const isRightSwipe = offsetX > 0;
   const isLeftSwipe = offsetX < 0;
   const progressRatio = Math.min(1, Math.abs(offsetX) / SWIPE_THRESHOLD);
@@ -142,27 +125,36 @@ export function SwipeableMovieCard({
     <div
       ref={containerRef}
       id={id}
-      className={`relative overflow-hidden rounded-xl select-none ${className}`}
+      className={`relative overflow-hidden rounded-2xl select-none ${className}`}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchCancel}
     >
       {/* Background action reveal under card */}
-      <div className="absolute inset-0 flex items-center justify-between pointer-events-none rounded-xl">
-        {/* Left/Right Background container: Green/Amber on swipe right */}
+      <div className="absolute inset-0 flex items-center justify-between pointer-events-none rounded-2xl">
         {isRightSwipe && (
           <div
-            className={`h-full w-full flex items-center pl-4 sm:pl-6 transition-colors duration-150 ${
-              swipingAction === "right"
-                ? isWatched
-                  ? "bg-amber-600/90 text-zinc-950 font-bold"
-                  : "bg-emerald-600/90 text-white font-bold"
-                : isWatched
-                ? "bg-amber-950/70 text-amber-300"
-                : "bg-emerald-950/70 text-emerald-300"
-            }`}
-            style={{ opacity: Math.max(0.2, progressRatio) }}
+            className="h-full w-full flex items-center pl-4 sm:pl-6 transition-colors duration-150 font-bold"
+            style={{
+              opacity: Math.max(0.25, progressRatio),
+              backgroundColor:
+                swipingAction === "right"
+                  ? isWatched
+                    ? "var(--brand)"
+                    : "var(--credit)"
+                  : isWatched
+                  ? "var(--brand-soft)"
+                  : "var(--credit-bg)",
+              color:
+                swipingAction === "right"
+                  ? isWatched
+                    ? "var(--brand-fg)"
+                    : "#ffffff"
+                  : isWatched
+                  ? "var(--brand-text)"
+                  : "var(--credit)",
+            }}
           >
             <div className="flex items-center gap-2">
               {isWatched ? (
@@ -185,15 +177,14 @@ export function SwipeableMovieCard({
           </div>
         )}
 
-        {/* Right Action: Red on swipe left (Remove / Delete) */}
         {isLeftSwipe && (
           <div
-            className={`h-full w-full flex items-center justify-end pr-4 sm:pr-6 transition-colors duration-150 ${
-              swipingAction === "left"
-                ? "bg-red-600 text-white font-bold"
-                : "bg-red-950/70 text-red-300"
-            }`}
-            style={{ opacity: Math.max(0.2, progressRatio) }}
+            className="h-full w-full flex items-center justify-end pr-4 sm:pr-6 transition-colors duration-150 font-bold"
+            style={{
+              opacity: Math.max(0.25, progressRatio),
+              backgroundColor: swipingAction === "left" ? "var(--debit)" : "var(--debit-bg)",
+              color: swipingAction === "left" ? "#ffffff" : "var(--debit)",
+            }}
           >
             <div className="flex items-center gap-2">
               <span className="text-xs sm:text-sm tracking-tight font-bold">

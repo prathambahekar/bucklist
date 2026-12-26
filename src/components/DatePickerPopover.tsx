@@ -101,24 +101,14 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
   if (compact) {
     return (
       <div
-        className="relative inline-flex items-center gap-1.5 h-[28px] pl-2 pr-2.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer group select-none active:scale-95 bg-[var(--surface2)] hover:bg-[var(--surface3)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.09] text-[var(--text)]"
+        className="relative inline-flex items-center gap-1.5 h-[28px] px-1.5 -ml-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer group select-none hover:bg-[var(--surface2)] active:scale-[0.97] text-[var(--text-2)]"
         title="Change date"
         onClick={openPicker}
       >
-        <span
-          className="inline-flex items-center justify-center w-4 h-4 rounded-full shrink-0"
-          style={{ backgroundColor: "var(--brand-soft)" }}
-        >
-          <CalendarIcon
-            className="w-2.5 h-2.5 shrink-0"
-            style={{ color: "var(--brand-text)" }}
-          />
-        </span>
-        <span className="pointer-events-none tabular-nums whitespace-nowrap">{getDisplayLabel()}</span>
-        <ChevronDown
-          className="w-2.5 h-2.5 pointer-events-none opacity-60"
-          style={{ color: "var(--text-3)" }}
+        <CalendarIcon
+          className="w-3.5 h-3.5 shrink-0 text-[var(--text-3)] group-hover:text-[var(--brand-text)] transition-colors"
         />
+        <span className="pointer-events-none tabular-nums whitespace-nowrap">{getDisplayLabel()}</span>
 
         <input
           ref={inputRef}

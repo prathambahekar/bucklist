@@ -1,4 +1,5 @@
 import {
+  auth,
   db,
   handleFirestoreError,
   OperationType,
@@ -11,6 +12,9 @@ import {
   writeBatch,
   onSnapshot,
   serverTimestamp,
+  query,
+  where,
+  limit,
   type User,
 } from "./firebase";
 import {
@@ -25,12 +29,374 @@ import {
 } from "./storage";
 import { getLocalCollections, saveLocalCollections } from "./collections";
 import { getStoredTheme, saveStoredTheme, applyTheme, type AppTheme } from "./theme";
-import type { WatchlistMovie, MovieCollection } from "../types";
+import type { WatchlistMovie, MovieCollection, GamePlayStatus, PriorityLevel } from "../types";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "error" | "offline";
 
+const QUERY_LIMIT = 500;
+const BATCH_CHUNK_SIZE = 350;
+const ID_SAFE_REGEX = /^[a-zA-Z0-9_-]+$/;
+const VALID_MEDIA_TYPES = new Set(["movie", "tv", "game", "anime"]);
+const VALID_PRIORITIES = new Set<PriorityLevel>([
+  "must_watch",
+  "very_interested",
+  "wanna_see",
+  "maybe_later",
+]);
+const VALID_PLAY_STATUSES = new Set<GamePlayStatus>([
+  "backlog",
+  "playing",
+  "beaten",
+  "dropped",
+]);
+
+function sanitizeId(raw: string, fallbackPrefix = "item"): string {
+  const cleaned = String(raw || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+  if (cleaned.length >= 1 && ID_SAFE_REGEX.test(cleaned)) return cleaned;
+  return `${fallbackPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function clampString(val: unknown, maxLen: number): string {
+  return String(val ?? "").slice(0, maxLen);
+}
+
+function clampNullableString(val: unknown, maxLen: number): string | null {
+  if (val === null || val === undefined || val === "") return null;
+  return String(val).slice(0, maxLen);
+}
+
+function clampNullableNumber(val: unknown, min: number, max: number): number | null {
+  if (typeof val !== "number" || !Number.isFinite(val)) return null;
+  return Math.max(min, Math.min(max, val));
+}
+
+function sanitizeStringList(val: unknown, maxItems: number): string[] {
+  if (!Array.isArray(val)) return [];
+  return val
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    .map((entry) => entry.slice(0, 120))
+    .slice(0, maxItems);
+}
+
 /**
- * Initializes and merges user data upon sign in.
+ * Produces a Firestore-safe WatchlistItem payload synchronized with
+ * firebase-blueprint.json and firestore.rules.
+ */
+function buildWatchlistPayload(item: WatchlistMovie, userId: string): Record<string, unknown> {
+  const safeId = sanitizeId(item.id, "wl");
+  const mediaType = item.media_type && VALID_MEDIA_TYPES.has(item.media_type)
+    ? item.media_type
+    : "movie";
+  const priority = item.priority && VALID_PRIORITIES.has(item.priority)
+    ? item.priority
+    : "wanna_see";
+  const playStatus =
+    item.play_status && VALID_PLAY_STATUSES.has(item.play_status)
+      ? item.play_status
+      : null;
+
+  return {
+    id: safeId,
+    userId,
+    tmdb_id: typeof item.tmdb_id === "number" && Number.isFinite(item.tmdb_id) ? item.tmdb_id : 0,
+    title: clampString(item.title, 300),
+    poster_path: clampNullableString(item.poster_path, 1000),
+    release_year: clampNullableString(item.release_year, 16),
+    media_type: mediaType,
+    genres: sanitizeStringList(item.genres, 20),
+    platforms: sanitizeStringList(item.platforms, 25),
+    priority,
+    watched: Boolean(item.watched),
+    watched_date: clampNullableString(item.watched_date, 40),
+    watched_source: clampNullableString(item.watched_source, 40),
+    watched_platform: clampNullableString(item.watched_platform, 120),
+    rating: clampNullableNumber(item.rating, 0, 5),
+    created_at: clampString(item.created_at || new Date().toISOString(), 64),
+    metacritic: clampNullableNumber(item.metacritic, 0, 100),
+    play_status: playStatus,
+    hours_played: clampNullableNumber(item.hours_played, 0, 100000),
+    playtime_hours: clampNullableNumber(item.playtime_hours, 0, 100000),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildTvProgressPayload(
+  tmdbId: number,
+  data: {
+    watchedEpisodes?: string[];
+    totalEpisodes?: number;
+    seasonRatings?: Record<number, number>;
+  },
+  userId: string
+): Record<string, unknown> {
+  const safeRatings: Record<string, number> = {};
+  if (data.seasonRatings && typeof data.seasonRatings === "object") {
+    for (const [k, v] of Object.entries(data.seasonRatings).slice(0, 200)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
+        safeRatings[String(k).slice(0, 16)] = Math.max(0, Math.min(5, v));
+      }
+    }
+  }
+  return {
+    userId,
+    tmdbId,
+    watchedEpisodes: sanitizeStringList(data.watchedEpisodes, 3000),
+    totalEpisodes: clampNullableNumber(data.totalEpisodes, 0, 10000),
+    seasonRatings: safeRatings,
+    lastUpdated: serverTimestamp(),
+  };
+}
+
+function buildCollectionPayload(coll: MovieCollection, userId: string): Record<string, unknown> {
+  const safeId = sanitizeId(coll.id, "col");
+  return {
+    id: safeId,
+    userId,
+    name: clampString(coll.name, 120),
+    description: clampNullableString(coll.description, 500),
+    movie_ids: sanitizeStringList(coll.movie_ids, 1000),
+    created_at: clampString(coll.created_at || new Date().toISOString(), 64),
+    updated_at: clampNullableString(coll.updated_at || new Date().toISOString(), 64),
+    is_custom: Boolean(coll.is_custom ?? true),
+    cover_poster: clampNullableString(coll.cover_poster, 1000),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function isFirestoreTimestamp(val: unknown): boolean {
+  return Boolean(
+    val &&
+      typeof val === "object" &&
+      "toMillis" in val &&
+      typeof (val as { toMillis: unknown }).toMillis === "function"
+  );
+}
+
+function isValidThemeValue(val: unknown): val is AppTheme {
+  return val === "light" || val === "dark" || val === "system";
+}
+
+export async function ensureUserProfile(user: User, preferredTheme?: AppTheme): Promise<AppTheme> {
+  const userId = user.uid;
+  const userRef = doc(db, "users", userId);
+  let syncedTheme = preferredTheme || getStoredTheme();
+
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${userId}`);
+  }
+
+  if (!userSnap.exists()) {
+    try {
+      await setDoc(userRef, {
+        uid: userId,
+        email: clampString(user.email || "", 254),
+        displayName: clampString(user.displayName || "", 120),
+        photoURL: clampString(user.photoURL || "", 2048),
+        theme: syncedTheme,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${userId}`);
+    }
+    return syncedTheme;
+  }
+
+  const data = userSnap.data();
+  if (isValidThemeValue(data?.theme)) {
+    syncedTheme = data.theme;
+  }
+
+  const payload: Record<string, unknown> = {
+    email: clampString(user.email || (typeof data?.email === "string" ? data.email : ""), 254),
+    displayName: clampString(user.displayName || (typeof data?.displayName === "string" ? data.displayName : ""), 120),
+    photoURL: clampString(user.photoURL || (typeof data?.photoURL === "string" ? data.photoURL : ""), 2048),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (!data?.uid) {
+    payload.uid = userId;
+  }
+  if (!isValidThemeValue(data?.theme)) {
+    payload.theme = syncedTheme;
+  }
+  if (!isFirestoreTimestamp(data?.createdAt)) {
+    payload.createdAt = serverTimestamp();
+  }
+
+  try {
+    await setDoc(userRef, payload, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${userId}`);
+  }
+
+  return syncedTheme;
+}
+
+async function commitBatchedOperations(
+  ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[]
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += BATCH_CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + BATCH_CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      batch.set(op.ref, op.data);
+    }
+    await batch.commit();
+  }
+}
+
+function stripServerFields<T extends Record<string, unknown>>(data: T): T {
+  const copy = { ...data };
+  delete copy.userId;
+  delete copy.updatedAt;
+  return copy;
+}
+
+/**
+ * Pulls latest cloud data and replaces/updates local storage cleanly.
+ */
+export async function pullFromCloud(user: User): Promise<{
+  cinema: WatchlistMovie[];
+  games: WatchlistMovie[];
+  tvProgress: TvProgressMap;
+  collections: MovieCollection[];
+  theme: AppTheme;
+  count: number;
+}> {
+  const userId = user.uid;
+  const theme = await ensureUserProfile(user);
+  saveStoredTheme(theme);
+  applyTheme(theme);
+
+  const cloudWatchlist: WatchlistMovie[] = [];
+  try {
+    const q = query(
+      collection(db, "users", userId, "watchlist"),
+      where("userId", "==", userId),
+      limit(QUERY_LIMIT)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const raw = docSnap.data();
+      if (!isInvalidWatchlistItem(raw)) {
+        cloudWatchlist.push(stripServerFields(raw) as unknown as WatchlistMovie);
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${userId}/watchlist`);
+  }
+
+  const cloudTvProgress: TvProgressMap = {};
+  try {
+    const q = query(
+      collection(db, "users", userId, "tv_progress"),
+      where("userId", "==", userId),
+      limit(QUERY_LIMIT)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const raw = docSnap.data();
+      const tmdbId = Number(docSnap.id);
+      if (!isNaN(tmdbId)) {
+        cloudTvProgress[tmdbId] = {
+          watchedEpisodes: Array.isArray(raw.watchedEpisodes) ? raw.watchedEpisodes : [],
+          totalEpisodes: typeof raw.totalEpisodes === "number" ? raw.totalEpisodes : undefined,
+          seasonRatings: raw.seasonRatings || {},
+          lastUpdated: typeof raw.lastUpdated === "string" ? raw.lastUpdated : new Date().toISOString(),
+        };
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${userId}/tv_progress`);
+  }
+
+  const cloudCollections: MovieCollection[] = [];
+  try {
+    const q = query(
+      collection(db, "users", userId, "collections"),
+      where("userId", "==", userId),
+      limit(QUERY_LIMIT)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      cloudCollections.push(stripServerFields(docSnap.data()) as unknown as MovieCollection);
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${userId}/collections`);
+  }
+
+  const cinema = cloudWatchlist.filter((m) => m.media_type !== "game");
+  const games = cloudWatchlist.filter((m) => m.media_type === "game");
+
+  saveLocalWatchlist(cinema);
+  saveLocalGamesWatchlist(games);
+  saveLocalTvProgress(cloudTvProgress);
+  saveLocalCollections(cloudCollections);
+
+  return {
+    cinema,
+    games,
+    tvProgress: cloudTvProgress,
+    collections: cloudCollections,
+    theme,
+    count: cloudWatchlist.length,
+  };
+}
+
+/**
+ * Pushes all local Cinema, Gaming, TV progress, Collections, and theme data to Firestore.
+ */
+export async function pushToCloud(user: User): Promise<number> {
+  const userId = user.uid;
+  await ensureUserProfile(user, getStoredTheme());
+  await syncThemeToCloud(userId, getStoredTheme());
+
+  const allItems = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
+  const tvMap = getLocalTvProgress();
+  const colls = getLocalCollections();
+
+  const ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[] = [];
+
+  for (const item of allItems) {
+    const payload = buildWatchlistPayload(item, userId);
+    ops.push({
+      ref: doc(db, "users", userId, "watchlist", payload.id as string),
+      data: payload,
+    });
+  }
+
+  for (const [key, val] of Object.entries(tvMap)) {
+    const tmdbId = Number(key);
+    if (!Number.isFinite(tmdbId)) continue;
+    ops.push({
+      ref: doc(db, "users", userId, "tv_progress", String(tmdbId)),
+      data: buildTvProgressPayload(tmdbId, val, userId),
+    });
+  }
+
+  for (const coll of colls) {
+    const payload = buildCollectionPayload(coll, userId);
+    ops.push({
+      ref: doc(db, "users", userId, "collections", payload.id as string),
+      data: payload,
+    });
+  }
+
+  try {
+    await commitBatchedOperations(ops);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${userId}`);
+  }
+
+  return allItems.length;
+}
+
+/**
+ * Merges local & cloud data on initial sign-in so nothing is lost.
  */
 export async function syncUserDataOnLogin(user: User): Promise<{
   mergedWatchlist: WatchlistMovie[];
@@ -40,73 +406,45 @@ export async function syncUserDataOnLogin(user: User): Promise<{
   syncedTheme: AppTheme;
 }> {
   const userId = user.uid;
-  const userRef = doc(db, "users", userId);
-  let syncedTheme = getStoredTheme();
+  const syncedTheme = await ensureUserProfile(user);
+  saveStoredTheme(syncedTheme);
+  applyTheme(syncedTheme);
 
-  try {
-    // 1. Ensure User Profile document exists
-    const userSnap = await getDoc(userRef);
-    if (!userSnap.exists()) {
-      await setDoc(userRef, {
-        uid: userId,
-        email: user.email || "",
-        displayName: user.displayName || "",
-        photoURL: user.photoURL || "",
-        theme: syncedTheme,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
-    } else {
-      const data = userSnap.data();
-      if (data?.theme && (data.theme === "dark" || data.theme === "light" || data.theme === "system")) {
-        syncedTheme = data.theme;
-        saveStoredTheme(syncedTheme);
-        applyTheme(syncedTheme);
-      }
-      await setDoc(
-        userRef,
-        {
-          displayName: user.displayName || "",
-          photoURL: user.photoURL || "",
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${userId}`);
-  }
-
-  // 2. Fetch existing cloud watchlist
   const cloudWatchlist: WatchlistMovie[] = [];
   try {
-    const watchlistSnap = await getDocs(collection(db, "users", userId, "watchlist"));
-    watchlistSnap.forEach((docSnap) => {
-      const data = docSnap.data();
-      if (isInvalidWatchlistItem(data)) {
-        // Clean up invalid note/dummy docs from cloud in background
-        deleteDoc(doc(db, "users", userId, "watchlist", docSnap.id)).catch(() => {});
-      } else {
-        cloudWatchlist.push(data as WatchlistMovie);
+    const q = query(
+      collection(db, "users", userId, "watchlist"),
+      where("userId", "==", userId),
+      limit(QUERY_LIMIT)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const raw = docSnap.data();
+      if (!isInvalidWatchlistItem(raw)) {
+        cloudWatchlist.push(stripServerFields(raw) as unknown as WatchlistMovie);
       }
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `users/${userId}/watchlist`);
   }
 
-  // 3. Fetch existing cloud TV progress
   const cloudTvProgress: TvProgressMap = {};
   try {
-    const tvSnap = await getDocs(collection(db, "users", userId, "tv_progress"));
-    tvSnap.forEach((docSnap) => {
-      const data = docSnap.data();
+    const q = query(
+      collection(db, "users", userId, "tv_progress"),
+      where("userId", "==", userId),
+      limit(QUERY_LIMIT)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const raw = docSnap.data();
       const tmdbId = Number(docSnap.id);
       if (!isNaN(tmdbId)) {
         cloudTvProgress[tmdbId] = {
-          watchedEpisodes: data.watchedEpisodes || [],
-          totalEpisodes: data.totalEpisodes,
-          seasonRatings: data.seasonRatings || {},
-          lastUpdated: data.lastUpdated || new Date().toISOString(),
+          watchedEpisodes: Array.isArray(raw.watchedEpisodes) ? raw.watchedEpisodes : [],
+          totalEpisodes: typeof raw.totalEpisodes === "number" ? raw.totalEpisodes : undefined,
+          seasonRatings: raw.seasonRatings || {},
+          lastUpdated: typeof raw.lastUpdated === "string" ? raw.lastUpdated : new Date().toISOString(),
         };
       }
     });
@@ -114,73 +452,80 @@ export async function syncUserDataOnLogin(user: User): Promise<{
     handleFirestoreError(err, OperationType.LIST, `users/${userId}/tv_progress`);
   }
 
-  // 4. Fetch existing cloud collections
   const cloudCollections: MovieCollection[] = [];
   try {
-    const collSnap = await getDocs(collection(db, "users", userId, "collections"));
-    collSnap.forEach((docSnap) => {
-      cloudCollections.push(docSnap.data() as MovieCollection);
+    const q = query(
+      collection(db, "users", userId, "collections"),
+      where("userId", "==", userId),
+      limit(QUERY_LIMIT)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      cloudCollections.push(stripServerFields(docSnap.data()) as unknown as MovieCollection);
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `users/${userId}/collections`);
   }
 
-  // 5. Merge Local & Cloud data
-  const localCinema = getLocalWatchlist();
-  const localGames = getLocalGamesWatchlist();
+  const localAll = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
   const localTv = getLocalTvProgress();
   const localColls = getLocalCollections();
 
-  // Merge Watchlists
   const mergedMap = new Map<string, WatchlistMovie>();
-
-  // Add all cloud items
   for (const item of cloudWatchlist) {
     mergedMap.set(item.id, item);
   }
 
-  // Merge local cinema items
-  const newItemsToPushToCloud: WatchlistMovie[] = [];
-  for (const item of [...localCinema, ...localGames]) {
+  const itemsToPush: WatchlistMovie[] = [];
+  for (const item of localAll) {
     if (!mergedMap.has(item.id)) {
       mergedMap.set(item.id, item);
-      newItemsToPushToCloud.push(item);
+      itemsToPush.push(item);
     } else {
-      // If local is watched and cloud is not, merge watched state
       const existing = mergedMap.get(item.id)!;
       if (item.watched && !existing.watched) {
-        const updated = { ...existing, watched: true, watched_date: item.watched_date, rating: item.rating };
+        const updated = {
+          ...existing,
+          watched: true,
+          watched_date: item.watched_date,
+          rating: item.rating,
+        };
         mergedMap.set(item.id, updated);
-        newItemsToPushToCloud.push(updated);
+        itemsToPush.push(updated);
       }
     }
   }
 
-  // Separate Cinema vs Gaming
   const allMerged = Array.from(mergedMap.values());
   const mergedCinema = allMerged.filter((m) => m.media_type !== "game");
   const mergedGames = allMerged.filter((m) => m.media_type === "game");
 
-  // Merge TV progress
   const mergedTv: TvProgressMap = { ...cloudTvProgress };
   const tvToPush: { tmdbId: number; data: any }[] = [];
   for (const [key, val] of Object.entries(localTv)) {
     const tmdbId = Number(key);
+    if (!Number.isFinite(tmdbId)) continue;
     if (!mergedTv[tmdbId]) {
       mergedTv[tmdbId] = val;
       tvToPush.push({ tmdbId, data: val });
     } else {
-      const epSet = new Set([...(mergedTv[tmdbId].watchedEpisodes || []), ...(val.watchedEpisodes || [])]);
-      mergedTv[tmdbId] = {
-        ...mergedTv[tmdbId],
-        watchedEpisodes: Array.from(epSet),
-        seasonRatings: { ...(mergedTv[tmdbId].seasonRatings || {}), ...(val.seasonRatings || {}) },
-      };
-      tvToPush.push({ tmdbId, data: mergedTv[tmdbId] });
+      const existingEps = mergedTv[tmdbId].watchedEpisodes || [];
+      const localEps = val.watchedEpisodes || [];
+      const epSet = new Set([...existingEps, ...localEps]);
+      if (epSet.size > existingEps.length) {
+        mergedTv[tmdbId] = {
+          ...mergedTv[tmdbId],
+          watchedEpisodes: Array.from(epSet),
+          seasonRatings: {
+            ...(mergedTv[tmdbId].seasonRatings || {}),
+            ...(val.seasonRatings || {}),
+          },
+        };
+        tvToPush.push({ tmdbId, data: mergedTv[tmdbId] });
+      }
     }
   }
 
-  // Merge Collections
   const collMap = new Map<string, MovieCollection>();
   for (const c of cloudCollections) collMap.set(c.id, c);
   const collsToPush: MovieCollection[] = [];
@@ -192,17 +537,32 @@ export async function syncUserDataOnLogin(user: User): Promise<{
   }
   const mergedColls = Array.from(collMap.values());
 
-  // Save merged state to local storage
   saveLocalWatchlist(mergedCinema);
   saveLocalGamesWatchlist(mergedGames);
   saveLocalTvProgress(mergedTv);
   saveLocalCollections(mergedColls);
 
-  // Batch push missing items to Firestore in background
-  if (newItemsToPushToCloud.length > 0 || tvToPush.length > 0 || collsToPush.length > 0) {
-    pushBatchedDataToCloud(userId, newItemsToPushToCloud, tvToPush, collsToPush).catch((err) => {
-      console.warn("[Firebase Sync] Background batch sync error:", err);
-    });
+  if (itemsToPush.length > 0 || tvToPush.length > 0 || collsToPush.length > 0) {
+    const ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[] = [];
+    for (const item of itemsToPush) {
+      const payload = buildWatchlistPayload(item, userId);
+      ops.push({ ref: doc(db, "users", userId, "watchlist", payload.id as string), data: payload });
+    }
+    for (const tv of tvToPush) {
+      ops.push({
+        ref: doc(db, "users", userId, "tv_progress", String(tv.tmdbId)),
+        data: buildTvProgressPayload(tv.tmdbId, tv.data, userId),
+      });
+    }
+    for (const coll of collsToPush) {
+      const payload = buildCollectionPayload(coll, userId);
+      ops.push({ ref: doc(db, "users", userId, "collections", payload.id as string), data: payload });
+    }
+    try {
+      await commitBatchedOperations(ops);
+    } catch (err) {
+      console.warn("[Firebase Sync] Background merge push failed:", err);
+    }
   }
 
   return {
@@ -215,78 +575,133 @@ export async function syncUserDataOnLogin(user: User): Promise<{
 }
 
 export async function syncThemeToCloud(userId: string, theme: AppTheme): Promise<void> {
+  const userRef = doc(db, "users", userId);
+  const currentUser = auth.currentUser;
+
+  let userSnap;
   try {
-    const userRef = doc(db, "users", userId);
-    await setDoc(
-      userRef,
-      {
+    userSnap = await getDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${userId}`);
+  }
+
+  if (!userSnap.exists()) {
+    try {
+      await setDoc(userRef, {
+        uid: userId,
+        email: clampString(currentUser?.email || "", 254),
+        displayName: clampString(currentUser?.displayName || "", 120),
+        photoURL: clampString(currentUser?.photoURL || "", 2048),
         theme,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${userId}`);
+    }
+    return;
+  }
+
+  const data = userSnap.data();
+  const needsRepair =
+    !data?.uid ||
+    typeof data?.email !== "string" ||
+    typeof data?.displayName !== "string" ||
+    typeof data?.photoURL !== "string" ||
+    !isValidThemeValue(data?.theme) ||
+    !isFirestoreTimestamp(data?.createdAt);
+
+  const payload: Record<string, unknown> = {
+    theme,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (needsRepair) {
+    if (!data?.uid) payload.uid = userId;
+    if (typeof data?.email !== "string") {
+      payload.email = clampString(currentUser?.email || "", 254);
+    }
+    if (typeof data?.displayName !== "string") {
+      payload.displayName = clampString(currentUser?.displayName || "", 120);
+    }
+    if (typeof data?.photoURL !== "string") {
+      payload.photoURL = clampString(currentUser?.photoURL || "", 2048);
+    }
+    if (!isFirestoreTimestamp(data?.createdAt)) {
+      payload.createdAt = serverTimestamp();
+    }
+  }
+
+  try {
+    await setDoc(userRef, payload, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${userId}`);
+  }
+}
+
+export async function syncWatchlistItemToCloud(
+  userId: string,
+  item: WatchlistMovie
+): Promise<void> {
+  const payload = buildWatchlistPayload(item, userId);
+  const path = `users/${userId}/watchlist/${payload.id as string}`;
+  try {
+    await setDoc(doc(db, "users", userId, "watchlist", payload.id as string), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function removeWatchlistItemFromCloud(
+  userId: string,
+  itemId: string
+): Promise<void> {
+  const safeId = sanitizeId(itemId, "wl");
+  const path = `users/${userId}/watchlist/${safeId}`;
+  try {
+    await deleteDoc(doc(db, "users", userId, "watchlist", safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function syncTvProgressToCloud(
+  userId: string,
+  tmdbId: number,
+  progress: {
+    watchedEpisodes?: string[];
+    totalEpisodes?: number;
+    seasonRatings?: Record<number, number>;
+  }
+): Promise<void> {
+  const path = `users/${userId}/tv_progress/${tmdbId}`;
+  try {
+    await setDoc(
+      doc(db, "users", userId, "tv_progress", String(tmdbId)),
+      buildTvProgressPayload(tmdbId, progress, userId)
     );
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${userId}`);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
-async function pushBatchedDataToCloud(
-  userId: string,
-  items: WatchlistMovie[],
-  tvList: { tmdbId: number; data: any }[],
-  colls: MovieCollection[]
-) {
-  const batch = writeBatch(db);
-
-  for (const item of items) {
-    const docRef = doc(db, "users", userId, "watchlist", item.id);
-    batch.set(docRef, {
-      ...item,
-      userId,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  for (const tv of tvList) {
-    const docRef = doc(db, "users", userId, "tv_progress", String(tv.tmdbId));
-    batch.set(docRef, {
-      ...tv.data,
-      userId,
-      tmdbId: tv.tmdbId,
-      lastUpdated: new Date().toISOString(),
-    });
-  }
-
-  for (const coll of colls) {
-    const docRef = doc(db, "users", userId, "collections", coll.id);
-    batch.set(docRef, {
-      ...coll,
-      userId,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  await batch.commit();
-}
-
-/**
- * Real-time listeners
- */
 export function subscribeToUserWatchlist(
   userId: string,
   onUpdate: (items: WatchlistMovie[]) => void
 ) {
-  const colRef = collection(db, "users", userId, "watchlist");
+  const q = query(
+    collection(db, "users", userId, "watchlist"),
+    where("userId", "==", userId),
+    limit(QUERY_LIMIT)
+  );
   return onSnapshot(
-    colRef,
+    q,
     (snapshot) => {
       const items: WatchlistMovie[] = [];
       snapshot.forEach((d) => {
-        const itemData = d.data() as WatchlistMovie;
-        if (!isInvalidWatchlistItem(itemData)) {
-          items.push(itemData);
-        } else {
-          deleteDoc(doc(db, "users", userId, "watchlist", d.id)).catch(() => {});
+        const raw = d.data();
+        if (!isInvalidWatchlistItem(raw)) {
+          items.push(stripServerFields(raw) as unknown as WatchlistMovie);
         }
       });
       onUpdate(items);
@@ -301,15 +716,25 @@ export function subscribeToUserTvProgress(
   userId: string,
   onUpdate: (progress: TvProgressMap) => void
 ) {
-  const colRef = collection(db, "users", userId, "tv_progress");
+  const q = query(
+    collection(db, "users", userId, "tv_progress"),
+    where("userId", "==", userId),
+    limit(QUERY_LIMIT)
+  );
   return onSnapshot(
-    colRef,
+    q,
     (snapshot) => {
       const map: TvProgressMap = {};
       snapshot.forEach((d) => {
+        const raw = d.data();
         const tmdbId = Number(d.id);
         if (!isNaN(tmdbId)) {
-          map[tmdbId] = d.data() as any;
+          map[tmdbId] = {
+            watchedEpisodes: Array.isArray(raw.watchedEpisodes) ? raw.watchedEpisodes : [],
+            totalEpisodes: typeof raw.totalEpisodes === "number" ? raw.totalEpisodes : undefined,
+            seasonRatings: raw.seasonRatings || {},
+            lastUpdated: typeof raw.lastUpdated === "string" ? raw.lastUpdated : new Date().toISOString(),
+          };
         }
       });
       onUpdate(map);
@@ -320,132 +745,37 @@ export function subscribeToUserTvProgress(
   );
 }
 
-export function subscribeToUserCollections(
-  userId: string,
-  onUpdate: (colls: MovieCollection[]) => void
-) {
-  const colRef = collection(db, "users", userId, "collections");
-  return onSnapshot(
-    colRef,
-    (snapshot) => {
-      const colls: MovieCollection[] = [];
-      snapshot.forEach((d) => colls.push(d.data() as MovieCollection));
-      onUpdate(colls);
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, `users/${userId}/collections`);
-    }
-  );
-}
-
-export function subscribeToUserProfile(
-  userId: string,
-  onUpdate: (profile: { theme?: AppTheme }) => void
-) {
-  const userRef = doc(db, "users", userId);
-  return onSnapshot(
-    userRef,
-    (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.data();
-        onUpdate({ theme: data.theme });
-      }
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, `users/${userId}`);
-    }
-  );
-}
-
-/**
- * Direct Cloud Mutation Helpers
- */
-export async function syncWatchlistItemToCloud(
-  userId: string,
-  item: WatchlistMovie
-): Promise<void> {
-  try {
-    const docRef = doc(db, "users", userId, "watchlist", item.id);
-    await setDoc(docRef, {
-      ...item,
-      userId,
-      updatedAt: new Date().toISOString(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${userId}/watchlist/${item.id}`);
-  }
-}
-
-export async function removeWatchlistItemFromCloud(
-  userId: string,
-  itemId: string
-): Promise<void> {
-  try {
-    const docRef = doc(db, "users", userId, "watchlist", itemId);
-    await deleteDoc(docRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `users/${userId}/watchlist/${itemId}`);
-  }
-}
-
-export async function syncTvProgressToCloud(
-  userId: string,
-  tmdbId: number,
-  progress: any
-): Promise<void> {
-  try {
-    const docRef = doc(db, "users", userId, "tv_progress", String(tmdbId));
-    await setDoc(docRef, {
-      ...progress,
-      userId,
-      tmdbId,
-      lastUpdated: new Date().toISOString(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${userId}/tv_progress/${tmdbId}`);
-  }
-}
-
-export async function syncCollectionToCloud(
-  userId: string,
-  coll: MovieCollection
-): Promise<void> {
-  try {
-    const docRef = doc(db, "users", userId, "collections", coll.id);
-    await setDoc(docRef, {
-      ...coll,
-      userId,
-      updatedAt: new Date().toISOString(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${userId}/collections/${coll.id}`);
-  }
-}
-
-export async function removeCollectionFromCloud(
-  userId: string,
-  collId: string
-): Promise<void> {
-  try {
-    const docRef = doc(db, "users", userId, "collections", collId);
-    await deleteDoc(docRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `users/${userId}/collections/${collId}`);
-  }
-}
-
 export async function syncEntireLocalWatchlistToCloud(userId: string): Promise<number> {
-  const cinema = getLocalWatchlist();
-  const games = getLocalGamesWatchlist();
-  const all = [...cinema, ...games];
-  const tv = getLocalTvProgress();
+  const all = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
+  const tvMap = getLocalTvProgress();
   const colls = getLocalCollections();
+  const ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[] = [];
 
-  const tvList = Object.entries(tv).map(([key, val]) => ({
-    tmdbId: Number(key),
-    data: val,
-  }));
+  for (const item of all) {
+    const payload = buildWatchlistPayload(item, userId);
+    ops.push({
+      ref: doc(db, "users", userId, "watchlist", payload.id as string),
+      data: payload,
+    });
+  }
 
-  await pushBatchedDataToCloud(userId, all, tvList, colls);
+  for (const [key, val] of Object.entries(tvMap)) {
+    const tmdbId = Number(key);
+    if (!Number.isFinite(tmdbId)) continue;
+    ops.push({
+      ref: doc(db, "users", userId, "tv_progress", String(tmdbId)),
+      data: buildTvProgressPayload(tmdbId, val, userId),
+    });
+  }
+
+  for (const coll of colls) {
+    const payload = buildCollectionPayload(coll, userId);
+    ops.push({
+      ref: doc(db, "users", userId, "collections", payload.id as string),
+      data: payload,
+    });
+  }
+
+  await commitBatchedOperations(ops);
   return all.length;
 }

@@ -5,6 +5,7 @@ import {
   X,
   Plus,
   Check,
+  ChevronRight,
   Film,
   CheckCircle2,
   Trash2,
@@ -15,8 +16,6 @@ import {
   Tv,
   ListOrdered,
   Edit3,
-  LayoutGrid,
-  LayoutList,
   List,
   Grid2X2,
   Sparkles,
@@ -103,6 +102,24 @@ import {
   getPriorityLabel,
   normalizePriority,
 } from "./types";
+import {
+  auth,
+  loginWithGoogle,
+  logoutUser,
+  onAuthStateChanged,
+  testFirestoreConnection,
+  type User,
+} from "./lib/firebase";
+import {
+  syncUserDataOnLogin,
+  pullFromCloud,
+  pushToCloud,
+  syncThemeToCloud,
+  syncWatchlistItemToCloud,
+  removeWatchlistItemFromCloud,
+  syncTvProgressToCloud,
+  type SyncStatus,
+} from "./lib/firebaseSync";
 
 function getLocalTodayString(): string {
   const d = new Date();
@@ -120,6 +137,15 @@ export default function App() {
   const [watched, setWatched] = useState<WatchlistMovie[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Firebase Auth & Cloud Sync State
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const userRef = useRef<User | null>(null);
+  const syncedUidRef = useRef<string | null>(null);
+  userRef.current = user;
+
   useEffect(() => {
     applyTheme(theme);
     if (theme !== "system" || typeof window === "undefined" || !window.matchMedia) return;
@@ -135,10 +161,50 @@ export default function App() {
     applyAppMode(appMode);
   }, [appMode]);
 
+  const syncItemIfSignedIn = useCallback((item: WatchlistMovie) => {
+    const uid = userRef.current?.uid;
+    if (!uid) return;
+    setSyncStatus("syncing");
+    syncWatchlistItemToCloud(uid, item)
+      .then(() => {
+        setSyncStatus("synced");
+        setLastSyncedAt(new Date());
+      })
+      .catch(() => {
+        setSyncStatus("error");
+      });
+  }, []);
+
+  const removeItemIfSignedIn = useCallback((itemId: string) => {
+    const uid = userRef.current?.uid;
+    if (!uid) return;
+    setSyncStatus("syncing");
+    removeWatchlistItemFromCloud(uid, itemId)
+      .then(() => {
+        setSyncStatus("synced");
+        setLastSyncedAt(new Date());
+      })
+      .catch(() => {
+        setSyncStatus("error");
+      });
+  }, []);
+
   const handleSetTheme = useCallback((next: AppTheme) => {
     setTheme(next);
     saveStoredTheme(next);
     applyTheme(next);
+    const uid = userRef.current?.uid;
+    if (uid) {
+      setSyncStatus("syncing");
+      syncThemeToCloud(uid, next)
+        .then(() => {
+          setSyncStatus("synced");
+          setLastSyncedAt(new Date());
+        })
+        .catch(() => {
+          setSyncStatus("error");
+        });
+    }
   }, []);
   const [knownTvTmdbIds, setKnownTvTmdbIds] = useState<Set<number>>(() => new Set());
 
@@ -177,23 +243,14 @@ export default function App() {
   const [toWatchSortBy, setToWatchSortBy] = useState<"priority" | "newest" | "release" | "title">("priority");
   const [watchedSortBy, setWatchedSortBy] = useState<"newest" | "rating" | "priority" | "release" | "title">("newest");
   const [sortBy] = useState<"newest" | "rating" | "release">("newest");
-  const [toWatchViewMode, setToWatchViewMode] = useState<ToWatchViewMode>(() =>
-    getLocalToWatchViewMode()
-  );
-  const [watchedViewMode, setWatchedViewMode] = useState<WatchedViewMode>(() =>
-    getLocalWatchedViewMode()
-  );
-  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 768 : true
-  );
-
-  useEffect(() => {
-    const handleResize = () => {
-      setIsDesktop(window.innerWidth >= 768);
-    };
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  const [toWatchViewMode, setToWatchViewMode] = useState<ToWatchViewMode>(() => {
+    const saved = getLocalToWatchViewMode();
+    return saved === "cards" ? "cards" : "compact";
+  });
+  const [watchedViewMode, setWatchedViewMode] = useState<WatchedViewMode>(() => {
+    const saved = getLocalWatchedViewMode();
+    return saved === "cards" ? "cards" : "timeline";
+  });
 
   // Global keyboard shortcut for universal search (Cmd+K / Ctrl+K / slash)
   useEffect(() => {
@@ -474,6 +531,95 @@ export default function App() {
     fetchAll();
   }, [fetchAll]);
 
+  // Startup Firestore connectivity check & Auth readiness gate
+  useEffect(() => {
+    testFirestoreConnection().catch(() => {});
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+
+      if (!nextUser) {
+        syncedUidRef.current = null;
+        setSyncStatus("idle");
+        return;
+      }
+
+      if (syncedUidRef.current === nextUser.uid) return;
+      syncedUidRef.current = nextUser.uid;
+      setSyncStatus("syncing");
+      try {
+        const res = await syncUserDataOnLogin(nextUser);
+        setTheme(res.syncedTheme);
+        setTvProgressMap(res.mergedTvProgress);
+        const activeList = getLocalWatchlistForMode(getLocalAppMode());
+        setMovies(activeList.filter((m) => !m.watched));
+        setWatched(
+          activeList
+            .filter((m) => m.watched)
+            .sort((a, b) => (b.watched_date || "").localeCompare(a.watched_date || ""))
+        );
+        setSyncStatus("synced");
+        setLastSyncedAt(new Date());
+      } catch (err) {
+        console.error("[Firebase] Initial sync failed:", err);
+        setSyncStatus("error");
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleSignIn = useCallback(async () => {
+    const signedIn = await loginWithGoogle();
+    if (signedIn) {
+      syncedUidRef.current = signedIn.uid;
+      setSyncStatus("syncing");
+      const res = await syncUserDataOnLogin(signedIn);
+      setTheme(res.syncedTheme);
+      setTvProgressMap(res.mergedTvProgress);
+      fetchAll();
+      setSyncStatus("synced");
+      setLastSyncedAt(new Date());
+    }
+  }, [fetchAll]);
+
+  const handleSignOut = useCallback(async () => {
+    await logoutUser();
+    syncedUidRef.current = null;
+    setSyncStatus("idle");
+    setLastSyncedAt(null);
+  }, []);
+
+  const handlePullCloud = useCallback(async () => {
+    const current = userRef.current;
+    if (!current) return;
+    setSyncStatus("syncing");
+    try {
+      const res = await pullFromCloud(current);
+      setTheme(res.theme);
+      setTvProgressMap(res.tvProgress);
+      fetchAll();
+      setSyncStatus("synced");
+      setLastSyncedAt(new Date());
+    } catch (err) {
+      setSyncStatus("error");
+      throw err;
+    }
+  }, [fetchAll]);
+
+  const handlePushCloud = useCallback(async () => {
+    const current = userRef.current;
+    if (!current) return;
+    setSyncStatus("syncing");
+    try {
+      await pushToCloud(current);
+      setSyncStatus("synced");
+      setLastSyncedAt(new Date());
+    } catch (err) {
+      setSyncStatus("error");
+      throw err;
+    }
+  }, []);
+
   // Fetch extra details when detail modal opens
   useEffect(() => {
     if (!detailMovie?.tmdb_id) {
@@ -590,6 +736,7 @@ export default function App() {
         const updated = current.map((m) => (m.id === existingInWatchlist.id ? updatedMovie : m));
         saveActiveWatchlist(updated);
         setMovies((prev) => prev.map((m) => (m.id === existingInWatchlist.id ? updatedMovie : m)));
+        syncItemIfSignedIn(updatedMovie);
       } else if (existingInWatched) {
         const unwatchedMovie: WatchlistMovie = {
           ...existingInWatched,
@@ -601,6 +748,7 @@ export default function App() {
         saveActiveWatchlist(updated);
         setWatched((prev) => prev.filter((m) => m.id !== existingInWatched.id));
         setMovies((prev) => [unwatchedMovie, ...prev.filter((m) => m.id !== existingInWatched.id)]);
+        syncItemIfSignedIn(unwatchedMovie);
       } else {
         const isGameItem = item.media_type === "game" || appMode === "gaming";
         const newRecord: WatchlistMovie = {
@@ -626,11 +774,12 @@ export default function App() {
         const updated = [newRecord, ...current];
         saveActiveWatchlist(updated);
         setMovies((prev) => [newRecord, ...prev]);
+        syncItemIfSignedIn(newRecord);
       }
       setPriorityModalMovie(null);
       setAddingId(null);
     },
-    [getActiveWatchlist, saveActiveWatchlist, appMode]
+    [getActiveWatchlist, saveActiveWatchlist, appMode, syncItemIfSignedIn]
   );
 
   async function handleAdd(item: SearchResult) {
@@ -646,6 +795,7 @@ export default function App() {
         const updated = current.filter((m) => m.id !== existingInWatchlist.id);
         saveActiveWatchlist(updated);
         setMovies((prev) => prev.filter((m) => m.id !== existingInWatchlist.id));
+        removeItemIfSignedIn(existingInWatchlist.id);
       } else {
         // Open priority picker modal
         setPriorityModalMovie(item);
@@ -654,7 +804,7 @@ export default function App() {
         );
       }
     },
-    [getActiveWatchlist, saveActiveWatchlist]
+    [getActiveWatchlist, saveActiveWatchlist, removeItemIfSignedIn]
   );
 
   const handleAddToWatchlist = useCallback(
@@ -715,8 +865,9 @@ export default function App() {
       setDetailMovie((prev) =>
         prev && "id" in prev && prev.id === movie.id ? updatedMovie : prev
       );
+      syncItemIfSignedIn(updatedMovie);
     },
-    [getActiveWatchlist, saveActiveWatchlist]
+    [getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   const handleToggleWatched = useCallback(
@@ -730,6 +881,7 @@ export default function App() {
         const updated = current.filter((m) => m.id !== existingInWatched.id);
         saveActiveWatchlist(updated);
         setWatched((prev) => prev.filter((m) => m.id !== existingInWatched.id));
+        removeItemIfSignedIn(existingInWatched.id);
       } else if (existingInWatchlist) {
         handleOpenWatchedModal(existingInWatchlist, 5);
       } else {
@@ -757,7 +909,7 @@ export default function App() {
         handleOpenWatchedModal(newRecord, 5);
       }
     },
-    [getActiveWatchlist, saveActiveWatchlist, handleOpenWatchedModal, appMode]
+    [getActiveWatchlist, saveActiveWatchlist, handleOpenWatchedModal, appMode, removeItemIfSignedIn]
   );
 
   const handleAddToWatched = useCallback(
@@ -818,6 +970,7 @@ export default function App() {
     const filtered = current.filter((m) => m.tmdb_id !== watchedModalMovie.tmdb_id);
     const updatedList = [updatedMovie, ...filtered];
     saveActiveWatchlist(updatedList);
+    syncItemIfSignedIn(updatedMovie);
   }
 
   async function handleMarkSeriesWatched(series: WatchlistMovie, rating: number = 5) {
@@ -836,17 +989,27 @@ export default function App() {
     const current = getActiveWatchlist();
     const updatedList = current.map((m) => (m.id === series.id ? updatedMovie : m));
     saveActiveWatchlist(updatedList);
+    syncItemIfSignedIn(updatedMovie);
   }
 
   async function handleTvProgressUpdated(tmdbId: number, watchedCount: number, totalCount: number) {
+    const localProgress = getLocalTvProgress()[tmdbId];
     setTvProgressMap((prev) => ({
       ...prev,
       [tmdbId]: {
-        watchedEpisodes: getLocalTvProgress()[tmdbId]?.watchedEpisodes || [],
+        watchedEpisodes: localProgress?.watchedEpisodes || [],
         totalEpisodes: totalCount,
         lastUpdated: new Date().toISOString(),
       },
     }));
+    const uid = userRef.current?.uid;
+    if (uid) {
+      syncTvProgressToCloud(uid, tmdbId, {
+        watchedEpisodes: localProgress?.watchedEpisodes || [],
+        totalEpisodes: totalCount,
+        seasonRatings: localProgress?.seasonRatings || {},
+      }).catch(() => setSyncStatus("error"));
+    }
 
     // Auto mark series as completed when all episodes are watched
     if (totalCount > 0 && watchedCount >= totalCount) {
@@ -876,6 +1039,7 @@ export default function App() {
         const current = getActiveWatchlist();
         const updatedList = current.map((m) => (m.tmdb_id === tmdbId ? updatedMovie : m));
         saveActiveWatchlist(updatedList);
+        syncItemIfSignedIn(updatedMovie);
       }
     } else if (totalCount > 0 && watchedCount < totalCount) {
       // Revert if user unchecks an episode from 100%
@@ -893,6 +1057,7 @@ export default function App() {
         const current = getActiveWatchlist();
         const updatedList = current.map((m) => (m.tmdb_id === tmdbId ? unwatchedMovie : m));
         saveActiveWatchlist(updatedList);
+        syncItemIfSignedIn(unwatchedMovie);
       }
     }
   }
@@ -910,6 +1075,8 @@ export default function App() {
       m.tmdb_id === tmdbId ? { ...m, rating: newRating } : m
     );
     saveActiveWatchlist(updatedList);
+    const updatedItem = updatedList.find((m) => m.tmdb_id === tmdbId);
+    if (updatedItem) syncItemIfSignedIn(updatedItem);
   }
 
   async function handleDelete(id: string) {
@@ -919,6 +1086,7 @@ export default function App() {
 
     const current = getActiveWatchlist();
     saveActiveWatchlist(current.filter((m) => m.id !== id));
+    removeItemIfSignedIn(id);
   }
 
   // Batch Multi-Select Handlers
@@ -946,10 +1114,11 @@ export default function App() {
     const current = getActiveWatchlist();
     const updatedList = current.filter((m) => !idsToDelete.has(m.id));
     saveActiveWatchlist(updatedList);
+    selectedMovieIds.forEach((id) => removeItemIfSignedIn(id));
 
     setSelectedMovieIds([]);
     setIsBatchMode(false);
-  }, [selectedMovieIds, getActiveWatchlist, saveActiveWatchlist]);
+  }, [selectedMovieIds, getActiveWatchlist, saveActiveWatchlist, removeItemIfSignedIn]);
 
   const handleBatchMarkWatched = useCallback(
     (rating: number = 5) => {
@@ -981,11 +1150,12 @@ export default function App() {
         return m;
       });
       saveActiveWatchlist(updatedList);
+      newlyWatched.forEach((item) => syncItemIfSignedIn(item));
 
       setSelectedMovieIds([]);
       setIsBatchMode(false);
     },
-    [selectedMovieIds, movies, getActiveWatchlist, saveActiveWatchlist]
+    [selectedMovieIds, movies, getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   const handleBatchMoveToWatchlist = useCallback(() => {
@@ -1014,10 +1184,11 @@ export default function App() {
       return m;
     });
     saveActiveWatchlist(updatedList);
+    newlyUnwatched.forEach((item) => syncItemIfSignedIn(item));
 
     setSelectedMovieIds([]);
     setIsBatchMode(false);
-  }, [selectedMovieIds, watched, getActiveWatchlist, saveActiveWatchlist]);
+  }, [selectedMovieIds, watched, getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]);
 
   const handleBatchAddGenre = useCallback(
     (newGenre: string) => {
@@ -1037,8 +1208,9 @@ export default function App() {
       const current = getActiveWatchlist();
       const updatedList = current.map(updateItemGenres);
       saveActiveWatchlist(updatedList);
+      updatedList.filter((m) => targetIds.has(m.id)).forEach((item) => syncItemIfSignedIn(item));
     },
-    [selectedMovieIds, getActiveWatchlist, saveActiveWatchlist]
+    [selectedMovieIds, getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   const handleUpdatePriority = useCallback(
@@ -1060,8 +1232,10 @@ export default function App() {
         m.id === movieId ? { ...m, priority: newPriority } : m
       );
       saveActiveWatchlist(updatedList);
+      const updatedItem = updatedList.find((m) => m.id === movieId);
+      if (updatedItem) syncItemIfSignedIn(updatedItem);
     },
-    [detailMovie, getActiveWatchlist, saveActiveWatchlist]
+    [detailMovie, getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   const handleBatchSetPriority = useCallback(
@@ -1081,11 +1255,12 @@ export default function App() {
         targetIds.has(m.id) ? { ...m, priority } : m
       );
       saveActiveWatchlist(updatedList);
+      updatedList.filter((m) => targetIds.has(m.id)).forEach((item) => syncItemIfSignedIn(item));
 
       setSelectedMovieIds([]);
       setIsBatchMode(false);
     },
-    [selectedMovieIds, getActiveWatchlist, saveActiveWatchlist]
+    [selectedMovieIds, getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   const handleMoveToWatchlist = useCallback(
@@ -1102,8 +1277,9 @@ export default function App() {
       const current = getActiveWatchlist();
       const updatedList = current.map((m) => (m.id === item.id ? unwatchedMovie : m));
       saveActiveWatchlist(updatedList);
+      syncItemIfSignedIn(unwatchedMovie);
     },
-    [getActiveWatchlist, saveActiveWatchlist]
+    [getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   const handleUpdateWatchedDate = useCallback(
@@ -1116,8 +1292,9 @@ export default function App() {
       const current = getActiveWatchlist();
       const updatedList = current.map((m) => (m.id === item.id ? updatedMovie : m));
       saveActiveWatchlist(updatedList);
+      syncItemIfSignedIn(updatedMovie);
     },
-    [getActiveWatchlist, saveActiveWatchlist]
+    [getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   const existingTmdbIds = useMemo(
@@ -1345,8 +1522,14 @@ export default function App() {
         : 0;
 
     const isSelected = selectedMovieIds.includes(item.id);
-    const rawViewMode = tab === "towatch" ? toWatchViewMode : watchedViewMode;
-    const activeViewMode = rawViewMode === "compact" && isDesktop ? "detailed" : rawViewMode;
+    const activeViewMode =
+      tab === "towatch"
+        ? toWatchViewMode === "cards"
+          ? "cards"
+          : "compact"
+        : watchedViewMode === "cards"
+        ? "cards"
+        : "timeline";
 
     // Swipe actions
     const handleCardSwipeRight = () => {
@@ -1436,202 +1619,15 @@ export default function App() {
                   e.stopPropagation();
                   handleToggleSelectMovie(item.id);
                 }}
-                className={`absolute top-1.5 left-1.5 p-1 rounded-lg shadow-lg backdrop-blur-md transition-all ${
+                className={`absolute top-1.5 left-1.5 w-6 h-6 rounded-full flex items-center justify-center shadow-lg backdrop-blur-md transition-all cursor-pointer ${
                   isSelected
-                    ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/60"
-                    : "bg-black/60 text-white/80 hover:text-white border border-white/20"
+                    ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/50"
+                    : "bg-black/55 text-white/85 hover:text-white border border-white/30"
                 }`}
               >
-                <CheckSquare className="w-3.5 h-3.5" />
+                <Check className={`w-3.5 h-3.5 ${isSelected ? "stroke-[3]" : "opacity-60"}`} />
               </button>
             )}
-          </div>
-        </SwipeableMovieCard>
-      );
-    }
-
-    /* OPTION 1: Poster Grid View Mode */
-    if (activeViewMode === "grid") {
-      return (
-        <SwipeableMovieCard
-          key={item.id}
-          id={`swipeable-grid-${item.id}`}
-          isWatched={isWatchedTab}
-          disabled={isBatchMode}
-          onSwipeRight={handleCardSwipeRight}
-          onSwipeLeft={handleCardSwipeLeft}
-          rightActionLabel={isWatchedTab ? "Rate" : (appMode === "gaming" ? "Played" : "Watched")}
-          leftActionLabel="Delete"
-          className="h-full"
-        >
-          <div
-            id={`movie-card-${item.id}`}
-            onClick={() => {
-              if (isBatchMode) {
-                handleToggleSelectMovie(item.id);
-              } else {
-                setDetailMovie(item);
-              }
-            }}
-            onTouchStart={(e) => handleLongPressStart(item.id, e)}
-            onTouchEnd={handleLongPressStop}
-            onTouchMove={handleLongPressMove}
-            onTouchCancel={handleLongPressStop}
-            onMouseDown={() => handleLongPressStart(item.id)}
-            onMouseUp={handleLongPressStop}
-            onMouseLeave={handleLongPressStop}
-            className={`group bg-[var(--surface)] border rounded-2xl p-2 sm:p-2.5 flex flex-col transition-all duration-200 cursor-pointer relative h-full ${
-              isSelected
-                ? "border-[var(--brand)] bg-[var(--brand-soft)] ring-2 ring-[var(--brand)]/35"
-                : "border-[var(--border)] shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:border-[var(--brand-border)]"
-            }`}
-          >
-            {/* Poster Aspect Container */}
-            <div className="relative aspect-[2/3] w-full rounded-xl overflow-hidden bg-[var(--surface2)]">
-              <img
-                src={poster || defaultFallbackPoster}
-                alt={item.title}
-                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                referrerPolicy="no-referrer"
-                onError={handleImgError}
-              />
-
-              {/* Batch Selection Checkbox */}
-              {isBatchMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleSelectMovie(item.id);
-                  }}
-                  className={`absolute top-1.5 left-1.5 p-1 rounded-lg shadow-lg backdrop-blur-md transition-all ${
-                    isSelected
-                      ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/60"
-                      : "bg-black/60 text-white/80 hover:text-white border border-white/20"
-                  }`}
-                >
-                  <CheckSquare className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* Top Right: Delete Button */}
-              {!isBatchMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDelete(item.id);
-                  }}
-                  className="absolute top-1.5 right-1.5 bg-black/55 hover:bg-red-500/85 text-white p-1.5 rounded-full opacity-0 group-hover:opacity-100 transition-all backdrop-blur-md cursor-pointer"
-                  title="Delete title"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              )}
-
-              {/* Bottom Overlay for Quick Actions */}
-              {!isBatchMode && (
-                isWatchedTab ? (
-                  <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenWatchedModal(item, item.rating || 5);
-                      }}
-                      className="pointer-events-auto inline-flex items-center gap-1 h-[22px] px-2 rounded-full bg-black/68 hover:bg-black/82 backdrop-blur-md text-[10.5px] font-semibold text-white tabular-nums transition-colors cursor-pointer"
-                      title="Edit rating & date"
-                    >
-                      <Star className="w-2.5 h-2.5 fill-[var(--brand)] text-[var(--brand)] shrink-0" />
-                      <span>{item.rating ? item.rating : "Rate"}</span>
-                    </button>
-
-                    {isTv && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveTvDrawerMovie({ ...item, media_type: "tv" });
-                        }}
-                        className="pointer-events-auto inline-flex items-center gap-1 h-[22px] px-2 rounded-full bg-black/68 hover:bg-[var(--brand)] backdrop-blur-md text-white hover:text-[var(--brand-fg)] text-[10px] font-semibold tabular-nums transition-colors cursor-pointer"
-                        title="Track episodes"
-                      >
-                        <Tv className="w-2.5 h-2.5 shrink-0" />
-                        <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""}</span>
-                      </button>
-                    )}
-
-                    {(appMode === "gaming" || item.media_type === "game") && item.play_status === "dropped" && (
-                      <span className="inline-flex items-center h-[20px] px-2 rounded-full bg-rose-500/80 backdrop-blur-md text-[9.5px] font-semibold text-white leading-none">
-                        Dropped
-                      </span>
-                    )}
-                  </div>
-                ) : isTv ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveTvDrawerMovie({ ...item, media_type: "tv" });
-                    }}
-                    className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between bg-black/70 hover:bg-black/85 backdrop-blur-md px-2.5 py-1.5 rounded-full text-white text-[10px] font-semibold transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-1">
-                      <ListOrdered className="w-3 h-3 text-[var(--brand)] shrink-0" />
-                      <span className="truncate">Track Ep</span>
-                    </span>
-                    <span className="text-[10px] font-semibold opacity-80 tabular-nums shrink-0">
-                      {watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""}
-                    </span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleOpenWatchedModal(item, 5);
-                    }}
-                    className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-center gap-1 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-[10.5px] font-semibold py-1.5 px-2.5 rounded-full transition-all shadow-sm active:scale-95 cursor-pointer"
-                  >
-                    <Check className="w-3 h-3 stroke-[2.5]" />
-                    <span>{appMode === "gaming" ? "Played" : "Watched"}</span>
-                  </button>
-                )
-              )}
-            </div>
-
-            {/* Bottom Title & Details */}
-            <div className="mt-2.5 px-0.5 flex-1 flex flex-col justify-between gap-1">
-              <h3
-                className="font-semibold text-xs text-[var(--text)] line-clamp-1 group-hover:text-[var(--brand-text)] transition-colors leading-snug tracking-[-0.01em]"
-                title={item.title}
-              >
-                {item.title}
-              </h3>
-              <div className="flex items-center justify-between gap-1.5 min-w-0 text-[11px] text-[var(--text-3)]">
-                <span className="tabular-nums shrink-0">
-                  {item.release_year || (appMode === "gaming" || item.media_type === "game" ? "Game" : isTv ? "Series" : "Movie")}
-                  {isWatchedTab && (appMode === "gaming" || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0
-                    ? ` · ${item.hours_played}h`
-                    : ""}
-                </span>
-                {isWatchedTab ? (
-                  (item.watched_platform || (item.platforms && item.platforms.length > 0)) && (
-                    <OttBadge
-                      platform={item.watched_platform || item.platforms[0]}
-                      size="xs"
-                      className="max-w-[92px]"
-                    />
-                  )
-                ) : (
-                  (item.platforms || []).length > 0 && (
-                    <span className="text-[10px] text-[var(--brand-text)] font-medium truncate max-w-[80px]">
-                      {item.platforms[0]}
-                    </span>
-                  )
-                )}
-              </div>
-            </div>
           </div>
         </SwipeableMovieCard>
       );
@@ -1670,31 +1666,31 @@ export default function App() {
             onMouseDown={() => handleLongPressStart(item.id)}
             onMouseUp={handleLongPressStop}
             onMouseLeave={handleLongPressStop}
-            className={`group bg-[var(--surface)] border rounded-2xl p-2.5 sm:p-3 flex items-center justify-between gap-3 sm:gap-4 transition-all duration-200 cursor-pointer relative ${
+            className={`group bg-[var(--surface)] rounded-2xl p-2.5 sm:p-3 flex items-center justify-between gap-3 sm:gap-4 transition-all duration-200 cursor-pointer relative ${
               isSelected
-                ? "border-[var(--brand)] bg-[var(--brand-soft)] ring-2 ring-[var(--brand)]/35"
-                : "border-[var(--border)] shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:border-[var(--brand-border)]"
+                ? "ring-2 ring-[var(--brand)] bg-[var(--brand-soft)]"
+                : "shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:bg-[var(--card-hover)]"
             }`}
           >
             {/* Left Content Area: Thumbnail + Info */}
-            <div className="relative z-10 flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
+            <div className="relative z-10 flex items-center gap-3.5 min-w-0 flex-1">
               {/* Compact Poster Thumbnail */}
-              <div className="w-12 h-16 sm:w-13 sm:h-18 rounded-xl overflow-hidden bg-[var(--surface2)] shrink-0">
+              <div className="w-12 h-[68px] sm:w-[52px] sm:h-[74px] rounded-[11px] overflow-hidden bg-[var(--surface2)] shrink-0 shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
                 <img
                   src={poster || defaultFallbackPoster}
                   alt={item.title}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
                   referrerPolicy="no-referrer"
                   loading="lazy"
                   onError={handleImgError}
                 />
               </div>
 
-              {/* Title & Streamlined Clean Metadata */}
+              {/* Title & Refined Minimal Metadata */}
               <div className="flex-1 min-w-0 space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
                   <h3
-                    className="font-semibold text-sm sm:text-[15px] text-[var(--text)] truncate group-hover:text-[var(--brand-text)] transition-colors leading-tight tracking-[-0.012em]"
+                    className="font-semibold text-[14.5px] sm:text-[15px] text-[var(--text)] truncate group-hover:text-[var(--brand-text)] transition-colors leading-snug tracking-[-0.02em]"
                     title={item.title}
                   >
                     {item.title}
@@ -1710,13 +1706,9 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Minimalist Subtitle Line with dot separators */}
-                <div className="flex items-center gap-1.5 text-xs text-[var(--text-3)] flex-wrap">
-                  {item.release_year && <span className="tabular-nums">{item.release_year}</span>}
-
-                  <span aria-hidden="true">·</span>
-
-                  <span>
+                {/* Refined Type + Year Line */}
+                <div className="flex items-center gap-2 text-[12.5px] leading-tight">
+                  <span className="font-medium text-[var(--text-2)]">
                     {appMode === "gaming" || item.media_type === "game"
                       ? "Game"
                       : isItemAnime(item)
@@ -1726,39 +1718,47 @@ export default function App() {
                       : "Movie"}
                   </span>
 
-                  {firstOtt && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-[var(--brand-text)] font-medium text-[11px] truncate max-w-[90px] sm:max-w-[140px]">
+                  {item.release_year && (
+                    <span className="text-[var(--text-3)] tabular-nums font-normal">
+                      {item.release_year}
+                    </span>
+                  )}
+                </div>
+
+                {/* Quiet Platform & Episode Line */}
+                {(firstOtt || isTv) && (
+                  <div className="flex items-center gap-2 text-[11.5px] leading-tight pt-0.5 min-w-0">
+                    {firstOtt && (
+                      <span className="text-[var(--brand-text)] font-medium truncate max-w-[130px] sm:max-w-[160px]">
                         {firstOtt}
                       </span>
-                    </>
-                  )}
+                    )}
 
-                  {/* TV Episode Progress */}
-                  {isTv && (
-                    <>
-                      <span aria-hidden="true">·</span>
+                    {firstOtt && isTv && (
+                      <span aria-hidden="true" className="text-[var(--text-3)]/50">·</span>
+                    )}
+
+                    {isTv && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveTvDrawerMovie({ ...item, media_type: "tv" });
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] text-[var(--brand-text)] font-medium hover:underline cursor-pointer tabular-nums"
+                        className="inline-flex items-center gap-1 text-[var(--text-3)] hover:text-[var(--brand-text)] font-medium transition-colors cursor-pointer tabular-nums shrink-0"
                         title="Track episodes"
                       >
                         <ListOrdered className="w-3 h-3 shrink-0" />
                         <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""} Ep</span>
                       </button>
-                    </>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Right Action Controls */}
-            <div className="relative z-10 flex items-center gap-2 shrink-0">
+            {/* Right Control: Batch Checkbox or Subtle Disclosure Chevron */}
+            <div className="relative z-10 flex items-center shrink-0">
               {isBatchMode ? (
                 <button
                   type="button"
@@ -1766,55 +1766,16 @@ export default function App() {
                     e.stopPropagation();
                     handleToggleSelectMovie(item.id);
                   }}
-                  className={`p-1.5 rounded-xl transition-all ${
+                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer ${
                     isSelected
-                      ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/50"
-                      : "bg-[var(--surface2)] text-[var(--text-2)] border border-[var(--border)]"
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_8px_var(--brand-shadow)]"
+                      : "bg-[var(--surface2)] text-[var(--text-3)]"
                   }`}
                 >
-                  <CheckSquare className="w-4 h-4" />
-                </button>
-              ) : isWatchedTab ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenWatchedModal(item, item.rating || 5);
-                  }}
-                  className="inline-flex items-center gap-1 h-[28px] bg-[var(--brand-soft)] hover:opacity-90 text-[var(--brand-text)] px-2.5 rounded-full text-xs font-semibold tabular-nums transition-all active:scale-95 cursor-pointer"
-                  title="Click to edit rating"
-                >
-                  <Star className="w-3 h-3 fill-[var(--brand)] text-[var(--brand)] shrink-0" />
-                  <span>{item.rating ? item.rating : "Rate"}</span>
+                  <Check className={`w-3.5 h-3.5 ${isSelected ? "stroke-[3]" : "opacity-50"}`} />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenWatchedModal(item, 5);
-                  }}
-                  className="inline-flex items-center gap-1.5 h-[30px] px-3 rounded-full bg-[var(--surface2)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] text-[var(--text)] text-xs font-semibold transition-all active:scale-95 cursor-pointer"
-                  title={appMode === "gaming" ? "Mark as Played" : "Mark as Watched"}
-                >
-                  <Check className="w-3.5 h-3.5 stroke-[2.2]" />
-                  <span className="hidden xs:inline">{appMode === "gaming" ? "Played" : "Watched"}</span>
-                </button>
-              )}
-
-              {!isBatchMode && (
-                <button
-                  id={`delete-btn-${item.id}`}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDelete(item.id);
-                  }}
-                  className="p-1.5 rounded-full text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors opacity-80 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                  title="Delete title"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <ChevronRight className="w-4 h-4 text-[var(--text-3)]/45 group-hover:text-[var(--text-2)] group-hover:translate-x-0.5 transition-all shrink-0" />
               )}
             </div>
           </div>
@@ -1850,10 +1811,10 @@ export default function App() {
           onMouseDown={() => handleLongPressStart(item.id)}
           onMouseUp={handleLongPressStop}
           onMouseLeave={handleLongPressStop}
-          className={`group bg-[var(--surface)] border rounded-2xl p-3.5 sm:p-4 flex gap-3.5 sm:gap-4 transition-all duration-200 cursor-pointer relative ${
+          className={`group bg-[var(--surface)] rounded-2xl p-3.5 sm:p-4 flex gap-3.5 sm:gap-4 transition-all duration-200 cursor-pointer relative ${
             isSelected
-              ? "border-[var(--brand)] bg-[var(--brand-soft)] ring-2 ring-[var(--brand)]/35"
-              : "border-[var(--border)] shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:border-[var(--brand-border)]"
+              ? "ring-2 ring-[var(--brand)] bg-[var(--brand-soft)]"
+              : "shadow-[var(--shadow-xs)] hover:shadow-[var(--shadow)] hover:bg-[var(--card-hover)]"
           }`}
         >
           {/* Thumbnail - Cinematic 2:3 aspect ratio with proportional width */}
@@ -1884,13 +1845,13 @@ export default function App() {
                       e.stopPropagation();
                       handleToggleSelectMovie(item.id);
                     }}
-                    className={`p-1.5 rounded-xl transition-all shrink-0 ${
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition-all shrink-0 cursor-pointer ${
                       isSelected
-                        ? "bg-[var(--brand)] text-[var(--brand-fg)] ring-2 ring-[var(--brand)]/50"
-                        : "bg-[var(--surface2)] text-[var(--text-2)] border border-[var(--border)]"
+                        ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_8px_var(--brand-shadow)]"
+                        : "bg-[var(--surface2)] text-[var(--text-3)]"
                     }`}
                   >
-                    <CheckSquare className="w-4 h-4" />
+                    <Check className={`w-3.5 h-3.5 ${isSelected ? "stroke-[3]" : "opacity-50"}`} />
                   </button>
                 ) : (
                   <button
@@ -2009,7 +1970,7 @@ export default function App() {
                         e.stopPropagation();
                         setActiveTvDrawerMovie({ ...item, media_type: "tv" });
                       }}
-                      className="w-full flex items-center justify-between gap-2 bg-[var(--surface2)]/65 hover:bg-[var(--surface2)] border border-[var(--border)] hover:border-[var(--brand-border)] rounded-xl text-xs font-semibold text-[var(--text)] transition-all duration-200 active:scale-[0.99] py-2 px-3 cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 bg-[var(--surface2)]/85 hover:bg-[var(--surface3)] rounded-full text-xs font-semibold text-[var(--text)] transition-all duration-200 active:scale-[0.98] py-2 px-3.5 cursor-pointer"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <ListOrdered className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
@@ -2114,7 +2075,7 @@ export default function App() {
   return (
     <div
       id="bucklist-app"
-      className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg)] text-[var(--text)] flex flex-col items-center pb-44 sm:pb-28 transition-colors duration-200"
+      className="min-h-screen w-full max-w-full overflow-x-clip bg-transparent text-[var(--text)] flex flex-col items-center pb-44 sm:pb-28 transition-colors duration-200"
     >
       <div className="w-full max-w-6xl xl:max-w-7xl px-4 py-4 sm:px-6 lg:px-8 overflow-x-clip">
         {/* Apple HIG Translucent Header Bar */}
@@ -2135,12 +2096,12 @@ export default function App() {
                 <h1 className="text-lg sm:text-xl font-bold tracking-[-0.025em] text-[var(--text)] shrink-0 whitespace-nowrap">
                   Bucklist
                 </h1>
-                {/* Mode Switcher Segmented Control */}
+                {/* Mode Switcher Pill */}
                 <button
                   id="media-mode-toggle-badge"
                   type="button"
                   onClick={() => handleToggleAppMode(appMode === "cinema" ? "gaming" : "cinema")}
-                  className="group inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all duration-200 cursor-pointer border bg-[var(--brand-soft)] border-[var(--brand-border)] text-[var(--brand-text)] active:scale-95 shrink-0 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full text-[11px] font-semibold transition-all duration-200 cursor-pointer bg-[var(--brand-soft)] ring-1 ring-inset ring-[var(--brand-border)] text-[var(--brand-text)] active:scale-95 hover:brightness-110 shrink-0 whitespace-nowrap leading-none"
                   title={
                     appMode === "cinema"
                       ? "Switch to Gaming Bucklist (Video Games)"
@@ -2148,19 +2109,13 @@ export default function App() {
                   }
                 >
                   {appMode === "gaming" ? (
-                    <Gamepad2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
                   ) : (
                     <Film className="w-3 h-3 shrink-0" />
                   )}
                   <span>{appMode === "gaming" ? "Gaming" : "Cinema"}</span>
-                  <ArrowUpDown className="w-2.5 h-2.5 opacity-60 group-hover:opacity-100 transition-opacity ml-0.5" />
                 </button>
               </div>
-              <p className="text-[12px] text-[var(--text-3)] hidden sm:block truncate">
-                {appMode === "gaming"
-                  ? "Video game backlog and progress tracker"
-                  : "Personal movie and series tracker"}
-              </p>
             </div>
           </div>
 
@@ -2170,7 +2125,7 @@ export default function App() {
               id="open-universal-search-btn"
               type="button"
               onClick={() => setIsUniversalSearchOpen(true)}
-              className="flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium bg-[var(--surface)] hover:bg-[var(--card-hover)] text-[var(--text)] border border-[var(--border)] shadow-[var(--shadow-xs)] active:scale-95 transition-all duration-150 cursor-pointer shrink-0 whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium bg-[var(--surface)] hover:bg-[var(--card-hover)] text-[var(--text)] shadow-[var(--shadow-xs)] active:scale-95 transition-all duration-150 cursor-pointer shrink-0 whitespace-nowrap"
               title="Universal Search (⌘K)"
               aria-label="Universal Search"
             >
@@ -2182,10 +2137,10 @@ export default function App() {
               id="open-settings-page-btn"
               type="button"
               onClick={() => setTab(tab === "settings" ? "towatch" : "settings")}
-              className={`flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium transition-all duration-150 cursor-pointer border shadow-[var(--shadow-xs)] active:scale-95 shrink-0 whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 h-10 w-10 sm:h-9 sm:w-auto sm:px-3.5 rounded-full text-xs font-medium transition-all duration-150 cursor-pointer shadow-[var(--shadow-xs)] active:scale-95 shrink-0 whitespace-nowrap ${
                 tab === "settings"
-                  ? "bg-[var(--brand-soft)] text-[var(--brand-text)] border-[var(--brand-border)] font-semibold"
-                  : "bg-[var(--surface)] hover:bg-[var(--card-hover)] text-[var(--text-2)] hover:text-[var(--text)] border-[var(--border)]"
+                  ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold"
+                  : "bg-[var(--surface)] hover:bg-[var(--card-hover)] text-[var(--text-2)] hover:text-[var(--text)]"
               }`}
               title="Settings & Data Management"
               aria-label="Settings & Data Management"
@@ -2198,18 +2153,21 @@ export default function App() {
 
         {tab === "settings" ? (
           <SettingsView
-            watched={watched}
-            movies={movies}
-            tvProgressMap={tvProgressMap}
             onDataUpdated={() => {
               fetchAll();
               setTvProgressMap(getLocalTvProgress());
             }}
-            onNavigateToWatchlist={() => setTab("towatch")}
             theme={theme}
             onThemeChange={handleSetTheme}
             appMode={appMode}
-            onChangeAppMode={handleToggleAppMode}
+            user={user}
+            authReady={authReady}
+            syncStatus={syncStatus}
+            lastSyncedAt={lastSyncedAt}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onPullCloud={handlePullCloud}
+            onPushCloud={handlePushCloud}
           />
         ) : (
           <>
@@ -2220,10 +2178,10 @@ export default function App() {
                   id="filter-toggle-btn"
                   type="button"
                   onClick={() => setShowFilters(!showFilters)}
-                  className={`flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-full text-xs font-medium border transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
+                  className={`flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
                     showFilters || selectedGenre || selectedPlatform || (tab === "towatch" && selectedPriorityFilter !== "all") || (appMode === "gaming" && selectedPlayStatus !== "all")
-                      ? "bg-[var(--brand-soft)] border-[var(--brand-border)] text-[var(--brand-text)] font-semibold"
-                      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
+                      ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold"
+                      : "bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
                   }`}
                   title={appMode === "gaming" ? "Filter by Priority, Status, Platform & Genre" : "Filter by Priority, OTT & Genre"}
                 >
@@ -2242,10 +2200,10 @@ export default function App() {
                       setIsBatchMode(true);
                     }
                   }}
-                  className={`flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-0 px-2.5 sm:px-3 rounded-full text-xs font-medium border transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
+                  className={`flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-0 px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
                     isBatchMode
-                      ? "bg-[var(--brand)] text-[var(--brand-fg)] font-semibold border-transparent shadow-sm"
-                      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] font-semibold shadow-[0_3px_10px_var(--brand-shadow)]"
+                      : "bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
                   }`}
                   title="Batch manage items"
                   aria-label="Select items"
@@ -2260,107 +2218,79 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Apple Segmented Control */}
+              {/* Classic Apple iOS Capsule Segmented Control */}
               <div
                 id={`${tab}-view-switcher`}
-                className="flex items-center gap-0.5 bg-[var(--surface2)]/85 p-1 rounded-xl border border-[var(--border)] shrink-0"
+                className="flex items-center gap-0.5 bg-[var(--surface2)]/90 p-1 rounded-full shrink-0"
               >
-                <button
-                  type="button"
-                  id="view-opt-detailed"
-                  onClick={() =>
-                    tab === "towatch"
-                      ? handleSetToWatchViewMode("detailed")
-                      : handleSetWatchedViewMode("detailed")
-                  }
-                  className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "detailed"
-                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
-                      : "text-[var(--text-3)] hover:text-[var(--text)]"
-                  }`}
-                  title="Detailed Cards"
-                  aria-label="Detailed Cards"
-                >
-                  <LayoutList className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Detailed</span>
-                </button>
+                {tab === "towatch" ? (
+                  <>
+                    <button
+                      type="button"
+                      id="view-opt-compact"
+                      onClick={() => handleSetToWatchViewMode("compact")}
+                      className={`flex items-center justify-center gap-1.5 min-h-[32px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                        toWatchViewMode !== "cards"
+                          ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                          : "text-[var(--text-3)] hover:text-[var(--text)]"
+                      }`}
+                      title="Compact View"
+                      aria-label="Compact View"
+                    >
+                      <List className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Compact</span>
+                    </button>
 
-                <button
-                  type="button"
-                  id="view-opt-compact"
-                  onClick={() =>
-                    tab === "towatch"
-                      ? handleSetToWatchViewMode("compact")
-                      : handleSetWatchedViewMode("compact")
-                  }
-                  className={`flex md:hidden items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "compact"
-                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
-                      : "text-[var(--text-3)] hover:text-[var(--text)]"
-                  }`}
-                  title="Compact Cards (Mobile only)"
-                  aria-label="Compact Cards"
-                >
-                  <List className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Compact</span>
-                </button>
+                    <button
+                      type="button"
+                      id="view-opt-cards"
+                      onClick={() => handleSetToWatchViewMode("cards")}
+                      className={`flex items-center justify-center gap-1.5 min-h-[32px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                        toWatchViewMode === "cards"
+                          ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                          : "text-[var(--text-3)] hover:text-[var(--text)]"
+                      }`}
+                      title="Card View (Posters only)"
+                      aria-label="Card View"
+                    >
+                      <Grid2X2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Cards</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      id="view-opt-cards"
+                      onClick={() => handleSetWatchedViewMode("cards")}
+                      className={`flex items-center justify-center gap-1.5 min-h-[32px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                        watchedViewMode === "cards"
+                          ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                          : "text-[var(--text-3)] hover:text-[var(--text)]"
+                      }`}
+                      title="Card View (Posters only)"
+                      aria-label="Card View"
+                    >
+                      <Grid2X2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Cards</span>
+                    </button>
 
-                <button
-                  type="button"
-                  id="view-opt-grid"
-                  onClick={() =>
-                    tab === "towatch"
-                      ? handleSetToWatchViewMode("grid")
-                      : handleSetWatchedViewMode("grid")
-                  }
-                  className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "grid"
-                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
-                      : "text-[var(--text-3)] hover:text-[var(--text)]"
-                  }`}
-                  title="Poster Grid"
-                  aria-label="Poster Grid"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Grid</span>
-                </button>
-
-                <button
-                  type="button"
-                  id="view-opt-cards"
-                  onClick={() =>
-                    tab === "towatch"
-                      ? handleSetToWatchViewMode("cards")
-                      : handleSetWatchedViewMode("cards")
-                  }
-                  className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    (tab === "towatch" ? toWatchViewMode : watchedViewMode) === "cards"
-                      ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
-                      : "text-[var(--text-3)] hover:text-[var(--text)]"
-                  }`}
-                  title="Card View (Posters only)"
-                  aria-label="Card View"
-                >
-                  <Grid2X2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Cards</span>
-                </button>
-
-                {tab === "watched" && (
-                  <button
-                    type="button"
-                    id="view-opt-timeline"
-                    onClick={() => handleSetWatchedViewMode("timeline")}
-                    className={`flex items-center justify-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                      watchedViewMode === "timeline"
-                        ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
-                        : "text-[var(--text-3)] hover:text-[var(--text)]"
-                    }`}
-                    title="Timeline View"
-                    aria-label="Timeline View"
-                  >
-                    <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Timeline</span>
-                  </button>
+                    <button
+                      type="button"
+                      id="view-opt-timeline"
+                      onClick={() => handleSetWatchedViewMode("timeline")}
+                      className={`flex items-center justify-center gap-1.5 min-h-[32px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                        watchedViewMode !== "cards"
+                          ? "bg-[var(--surface)] text-[var(--text)] font-semibold shadow-[var(--shadow-xs)]"
+                          : "text-[var(--text-3)] hover:text-[var(--text)]"
+                      }`}
+                      title="Timeline View"
+                      aria-label="Timeline View"
+                    >
+                      <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Timeline</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -2444,7 +2374,7 @@ export default function App() {
                 <Loader2 className="w-7 h-7 animate-spin" />
                 <p className="text-sm text-[var(--text-3)]">Loading your watchlist...</p>
               </div>
-            ) : tab === "watched" && watchedViewMode === "timeline" ? (
+            ) : tab === "watched" && watchedViewMode !== "cards" ? (
               <WatchedTimelineView
                 items={displayWatched}
                 timelinePeriod={timelinePeriod}
@@ -2463,7 +2393,7 @@ export default function App() {
                 id="empty-state"
                 className="w-full py-20 flex flex-col items-center justify-center text-center px-4"
               >
-                <div className="w-16 h-16 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow-xs)] flex items-center justify-center mb-4 text-[var(--brand-text)]">
+                <div className="w-16 h-16 rounded-[22px] brand-ambient-card flex items-center justify-center mb-4 text-[var(--brand-text)]">
                   {appMode === "gaming" ? (
                     <Gamepad2 className="w-8 h-8" />
                   ) : (
@@ -2526,15 +2456,11 @@ export default function App() {
             ) : tab === "towatch" ? (
               <div id="movie-priority-sections" className="space-y-7 sm:space-y-9">
                 {toWatchGroupedByPriority.map((group) => {
-                  const effectiveMode = toWatchViewMode === "compact" && isDesktop ? "detailed" : toWatchViewMode;
+                  const effectiveMode = toWatchViewMode === "cards" ? "cards" : "compact";
                   const gridClass =
-                    effectiveMode === "detailed"
-                      ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
-                      : effectiveMode === "compact"
-                      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"
-                      : effectiveMode === "cards"
+                    effectiveMode === "cards"
                       ? "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5 sm:gap-3"
-                      : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4";
+                      : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3";
 
                   return (
                     <section key={group.level} className="space-y-3">
@@ -2557,15 +2483,7 @@ export default function App() {
             ) : (
               <div
                 id="movie-grid"
-                className={`grid ${
-                  (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "detailed"
-                    ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
-                    : (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "compact"
-                    ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"
-                    : (watchedViewMode === "compact" && isDesktop ? "detailed" : watchedViewMode) === "cards"
-                    ? "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5 sm:gap-3"
-                    : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4"
-                }`}
+                className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5 sm:gap-3"
               >
                 {displayWatched.map(renderMovieCard)}
               </div>
@@ -2652,16 +2570,16 @@ export default function App() {
         return (
           <div
             id="detail-modal-backdrop"
-            className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-sm z-[70] flex flex-col justify-end sm:justify-center sm:items-center sm:p-4 md:p-6 transition-opacity duration-200"
+            className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-md z-[70] flex flex-col justify-end sm:justify-center sm:items-center sm:p-4 md:p-6 transition-opacity duration-200"
             onClick={() => setDetailMovie(null)}
           >
             <div
               id="detail-modal"
-              className="w-full max-w-xl md:max-w-2xl lg:max-w-3xl mx-auto bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-3xl max-h-[92dvh] h-[92dvh] sm:h-auto sm:max-h-[85dvh] flex flex-col shadow-[var(--shadow-lg)] overflow-hidden relative animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-250"
+              className="w-full max-w-xl md:max-w-2xl lg:max-w-3xl mx-auto apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[30px] max-h-[92dvh] h-[92dvh] sm:h-auto sm:max-h-[85dvh] flex flex-col overflow-hidden relative animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-250"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex-1 overflow-y-auto overscroll-contain relative">
-                {detailExtra?.backdropPath && (
+                {detailExtra?.backdropPath ? (
                   <div className="relative h-44 sm:h-56 w-full overflow-hidden bg-[var(--surface2)] shrink-0">
                     <img
                       src={getBackdropUrl(detailExtra.backdropPath) || ""}
@@ -2673,10 +2591,12 @@ export default function App() {
                       className="absolute inset-0"
                       style={{
                         background:
-                          "linear-gradient(to top, var(--surface) 4%, color-mix(in srgb, var(--surface) 55%, transparent) 45%, rgba(0,0,0,0.18) 100%)",
+                          "linear-gradient(to top, var(--drawer-bg) 4%, color-mix(in srgb, var(--drawer-bg) 52%, transparent) 46%, rgba(0,0,0,0.18) 100%)",
                       }}
                     />
                   </div>
+                ) : (
+                  <div className="h-24 w-full brand-ambient-header shrink-0" />
                 )}
 
                 {/* Floating Drag Handle & Close Button */}
@@ -2687,19 +2607,19 @@ export default function App() {
                     id="close-detail-modal-btn"
                     type="button"
                     onClick={() => setDetailMovie(null)}
-                    className="w-10 h-10 rounded-full flex items-center justify-center bg-black/50 hover:bg-black/70 text-white backdrop-blur-md transition-colors pointer-events-auto cursor-pointer active:scale-95"
+                    className="w-9 h-9 rounded-full flex items-center justify-center bg-black/48 hover:bg-black/68 text-white backdrop-blur-md transition-colors pointer-events-auto cursor-pointer active:scale-95"
                     aria-label="Close details"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className={`p-5 sm:p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] ${detailExtra?.backdropPath ? "-mt-16 sm:-mt-20 relative z-10" : "pt-14 relative z-10"}`}>
+                <div className={`px-5 sm:px-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] ${detailExtra?.backdropPath ? "-mt-16 sm:-mt-20 relative z-10" : "-mt-12 relative z-10"}`}>
                   <div className="flex gap-4 items-start mb-5">
                     <img
                       src={getPosterUrl(detailMovie.poster_path) || detailFallback}
                       alt={detailMovie.title}
-                      className="w-20 sm:w-26 aspect-[2/3] object-cover rounded-2xl bg-[var(--surface2)] shadow-[var(--shadow)] border border-[var(--border)] shrink-0"
+                      className="w-20 sm:w-26 aspect-[2/3] object-cover rounded-2xl bg-[var(--surface2)] shadow-[var(--shadow-lg)] shrink-0"
                       referrerPolicy="no-referrer"
                       onError={(e) => {
                         const target = e.currentTarget;
@@ -2830,7 +2750,7 @@ export default function App() {
                                   className="rounded-full"
                                 />
                                 {isDetailGame && (
-                                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--surface2)]/85 border border-[var(--border)]">
+                                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--surface2)]/90">
                                     {(
                                       [
                                         { id: "backlog", label: "Backlog" },
@@ -2845,10 +2765,10 @@ export default function App() {
                                           key={st.id}
                                           type="button"
                                           onClick={() => handleUpdateGameStatus(isDetailInWatchlist, st.id)}
-                                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                                          className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
                                             isAct
-                                              ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs"
-                                              : "text-[var(--text-2)] hover:text-[var(--text)]"
+                                              ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
+                                              : "text-[var(--text-3)] hover:text-[var(--text)]"
                                           }`}
                                         >
                                           {st.label}
@@ -2926,7 +2846,7 @@ export default function App() {
                             setDetailMovie(null);
                             setActiveTvDrawerMovie(target);
                           }}
-                          className="mt-2.5 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[var(--brand-soft)] text-[var(--brand-text)] border border-[var(--brand-border)] text-xs font-semibold transition-colors active:scale-95 cursor-pointer"
+                          className="mt-2.5 inline-flex items-center gap-2 h-[34px] px-4 rounded-full bg-[var(--brand-soft)] hover:brightness-95 text-[var(--brand-text)] text-xs font-semibold transition-all active:scale-95 cursor-pointer"
                         >
                           <Tv className="w-3.5 h-3.5" />
                           <span>Track Seasons & Episodes</span>
@@ -3025,7 +2945,7 @@ export default function App() {
                           {detailExtra.stores.slice(0, 6).map((store) => (
                             <span
                               key={store}
-                              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--surface2)]/80 text-[var(--text-2)] border border-[var(--border)]"
+                              className="inline-flex items-center h-[28px] px-3 rounded-full text-xs font-medium bg-[var(--surface)] shadow-[var(--shadow-xs)] text-[var(--text-2)]"
                             >
                               {store}
                             </span>
@@ -3040,7 +2960,7 @@ export default function App() {
                           href={detailExtra.website}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-[var(--brand-soft)] hover:opacity-90 border border-[var(--brand-border)] text-[var(--brand-text)] text-xs font-semibold transition-all w-full"
+                          className="inline-flex items-center justify-center gap-2 h-[42px] px-4 rounded-full bg-[var(--brand-soft)] hover:brightness-95 text-[var(--brand-text)] text-xs font-semibold transition-all w-full"
                         >
                           <ExternalLink className="w-4 h-4" />
                           <span>Visit Official Game Website</span>
@@ -3055,7 +2975,7 @@ export default function App() {
                           href={`https://www.youtube.com/watch?v=${detailExtra.trailerKey}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-red-500/10 hover:bg-red-500/18 border border-red-500/25 text-red-600 dark:text-red-400 text-xs font-semibold transition-colors w-full justify-center"
+                          className="inline-flex items-center gap-2 h-[42px] px-4 rounded-full bg-rose-500/[0.12] hover:bg-rose-500/[0.18] text-rose-600 dark:text-rose-400 text-xs font-semibold transition-colors w-full justify-center"
                         >
                           <PlayCircle className="w-4 h-4" />
                           <span>Watch Official Trailer on YouTube</span>
@@ -3075,40 +2995,41 @@ export default function App() {
       {genreModalOpen && (
         <div
           id="genre-modal-backdrop"
-          className="fixed inset-0 bg-black/40 dark:bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-md z-50 flex items-center justify-center p-4"
           onClick={() => setGenreModalOpen(false)}
         >
           <div
             id="genre-modal"
-            className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl max-w-sm w-full p-5 shadow-[var(--shadow-lg)] relative max-h-[80vh] flex flex-col"
+            className="apple-sheet border border-[var(--border)] rounded-[28px] max-w-sm w-full p-5 relative max-h-[80vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-2 mb-2">
-              <h3 className="text-sm font-semibold text-[var(--text)]">Filter by Genre</h3>
+            <div className="flex items-center justify-between pb-3">
+              <h3 className="text-sm font-bold tracking-[-0.01em] text-[var(--text)]">Filter by Genre</h3>
               <button
                 type="button"
                 onClick={() => setGenreModalOpen(false)}
-                className="w-7 h-7 rounded-full flex items-center justify-center bg-[var(--surface2)]/70 text-[var(--text-2)] cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text-2)] cursor-pointer transition-colors"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="overflow-y-auto space-y-1 pr-1 flex-1">
+            <div className="overflow-y-auto rounded-2xl bg-[var(--surface)] shadow-[var(--shadow-xs)] p-1.5 space-y-0.5 flex-1">
               <button
                 type="button"
                 onClick={() => {
                   setSelectedGenre(null);
                   setGenreModalOpen(false);
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                   selectedGenre === null
-                    ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold border border-[var(--brand-border)]"
-                    : "text-[var(--text-2)] hover:bg-[var(--surface2)]/60"
+                    ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold"
+                    : "text-[var(--text-2)] hover:bg-[var(--surface2)]/70"
                 }`}
               >
                 <span>All Genres</span>
-                {selectedGenre === null && <Check className="w-4 h-4" />}
+                {selectedGenre === null && <Check className="w-4 h-4 stroke-[2.5]" />}
               </button>
 
               {allGenres.map((g) => {
@@ -3121,14 +3042,14 @@ export default function App() {
                       setSelectedGenre(g);
                       setGenreModalOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                       isSelected
-                        ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold border border-[var(--brand-border)]"
-                        : "text-[var(--text-2)] hover:bg-[var(--surface2)]/60"
+                        ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold"
+                        : "text-[var(--text-2)] hover:bg-[var(--surface2)]/70"
                     }`}
                   >
                     <span>{g}</span>
-                    {isSelected && <Check className="w-4 h-4" />}
+                    {isSelected && <Check className="w-4 h-4 stroke-[2.5]" />}
                   </button>
                 );
               })}
@@ -3254,25 +3175,28 @@ export default function App() {
       {watchedModalMovie && (
         <div
           id="mark-watched-modal-backdrop"
-          className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-sm z-[100] flex flex-col justify-end sm:items-center sm:justify-center p-0 sm:p-4 transition-opacity duration-200"
+          className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-md z-[100] flex flex-col justify-end sm:items-center sm:justify-center p-0 sm:p-4 transition-opacity duration-200"
           onClick={() => setWatchedModalMovie(null)}
         >
           <div
             id="mark-watched-modal"
-            className="w-full max-w-md mx-auto bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center shadow-[var(--shadow-lg)] relative animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto overscroll-contain"
+            className="w-full max-w-md mx-auto apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[30px] overflow-hidden text-center relative animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto overscroll-contain"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-1 bg-[var(--surface3)] rounded-full mx-auto mb-4 sm:hidden" />
-            <h3 className="text-lg font-semibold tracking-tight text-[var(--text)]">
-              {watchedModalMovie.watched
-                ? "Edit Your Rating"
-                : appMode === "gaming"
-                ? "Rate & Mark Played"
-                : "Rate & Mark Watched"}
-            </h3>
-            <p className="text-sm text-[var(--text-3)] mt-1 mb-6 truncate">
-              {watchedModalMovie.title}
-            </p>
+            <div className="brand-ambient-header px-6 pt-3 sm:pt-6 pb-2">
+              <div className="w-10 h-1 bg-[var(--surface3)] rounded-full mx-auto mb-4 sm:hidden" />
+              <h3 className="text-lg font-bold tracking-[-0.02em] text-[var(--text)]">
+                {watchedModalMovie.watched
+                  ? "Edit Your Rating"
+                  : appMode === "gaming"
+                  ? "Rate & Mark Played"
+                  : "Rate & Mark Watched"}
+              </h3>
+              <p className="text-sm text-[var(--text-3)] mt-1 mb-4 truncate">
+                {watchedModalMovie.title}
+              </p>
+            </div>
+            <div className="px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
 
             <div className="flex flex-col items-center justify-center gap-3 mb-5">
               <StarRating
@@ -3321,7 +3245,7 @@ export default function App() {
 
             {(appMode === "gaming" || watchedModalMovie.media_type === "game") && (
               <div className="mb-6 flex flex-col items-center gap-3">
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface2)]/85 border border-[var(--border)]">
+                <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-[var(--surface2)]/90">
                   {(
                     [
                       { id: "beaten", label: "Beaten" },
@@ -3332,10 +3256,10 @@ export default function App() {
                       key={opt.id}
                       type="button"
                       onClick={() => setUserPlayStatus(opt.id)}
-                      className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                         userPlayStatus === opt.id
-                          ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs"
-                          : "text-[var(--text-2)] hover:text-[var(--text)]"
+                          ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
+                          : "text-[var(--text-3)] hover:text-[var(--text)]"
                       }`}
                     >
                       {opt.label}
@@ -3358,7 +3282,7 @@ export default function App() {
                     }
                     value={userHoursPlayed}
                     onChange={(e) => setUserHoursPlayed(e.target.value)}
-                    className="w-24 px-2.5 py-1.5 rounded-xl bg-[var(--surface2)]/80 border border-[var(--border)] text-[var(--text)] text-xs font-semibold text-center tabular-nums outline-none focus:border-[var(--brand)]"
+                    className="w-24 h-8 px-3 rounded-full bg-[var(--surface)] shadow-[var(--shadow-xs)] text-[var(--text)] text-xs font-semibold text-center tabular-nums outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                   <span className="text-[var(--text-3)]">hrs</span>
                 </label>
@@ -3381,6 +3305,7 @@ export default function App() {
               >
                 Cancel
               </button>
+            </div>
             </div>
           </div>
         </div>

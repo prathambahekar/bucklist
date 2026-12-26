@@ -153,29 +153,25 @@ export function FilterDrawer({
   return (
     <div
       id="filter-drawer-backdrop"
-      className="fixed inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm z-[65] flex items-end sm:items-center justify-center p-0 sm:p-4 transition-all duration-200"
+      className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-md z-[65] flex items-end sm:items-center justify-center p-0 sm:p-4 transition-all duration-200"
       onClick={onClose}
     >
       <div
         id="filter-drawer"
-        className="w-full max-w-lg rounded-t-[28px] sm:rounded-3xl overflow-hidden flex flex-col max-h-[88dvh] border apple-glass-strong animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:fade-in sm:zoom-in-95 duration-200"
-        style={{
-          borderColor: "var(--border)",
-          boxShadow: "var(--shadow-lg)",
-        }}
+        className="w-full max-w-lg rounded-t-[30px] sm:rounded-[30px] overflow-hidden flex flex-col max-h-[88dvh] border-t sm:border border-[var(--border)] apple-sheet animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:fade-in sm:zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Mobile grabber */}
-        <div className="pt-2.5 pb-1 flex justify-center sm:hidden shrink-0">
-          <div className="w-10 h-1 rounded-full" style={{ backgroundColor: "var(--surface3)" }} />
-        </div>
+        {/* Header with soft directional ambient wash */}
+        <div className="brand-ambient-header shrink-0">
+          <div className="pt-2.5 pb-1 flex justify-center sm:hidden">
+            <div className="w-10 h-1 rounded-full bg-[var(--surface3)]" />
+          </div>
 
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 pt-2.5 sm:pt-5 pb-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-bold tracking-tight" style={{ color: "var(--text)" }}>
-              Filters & Sort
-            </h3>
+          <div className="flex items-center justify-between px-5 sm:px-6 pt-2.5 sm:pt-5 pb-3.5">
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-bold tracking-[-0.02em] text-[var(--text)]">
+                Filters & Sort
+              </h3>
             {hasActiveFilters && (
               <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--brand)" }} />
             )}
@@ -207,6 +203,7 @@ export function FilterDrawer({
               Done
             </button>
           </div>
+        </div>
         </div>
 
         {/* Content Body */}

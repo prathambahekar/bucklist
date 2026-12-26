@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
   Download,
   Upload,
@@ -7,105 +7,161 @@ import {
   RefreshCw,
   Trash2,
   AlertTriangle,
-  Database,
   X,
-  Send,
-  ChevronRight,
-  BarChart3,
-  SlidersHorizontal,
-  Film,
-  Gamepad2,
   Check,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
+  Loader2,
+  ChevronRight,
+  LogOut,
 } from "lucide-react";
 import {
   downloadBackupToStorage,
-  shareBackupToApps,
   validateAndParseBackupJson,
   applyImportedBackup,
   resetAllLocalData,
-  getLocalWatchlist,
-  getLocalGamesWatchlist,
 } from "../lib/storage";
-import type { TvProgressMap } from "../lib/storage";
 import type { AppTheme } from "../lib/theme";
-import type { ImportValidationResult, WatchlistMovie, AppMode } from "../types";
-import { StatsView } from "./StatsView";
+import type { User } from "../lib/firebase";
+import type { SyncStatus } from "../lib/firebaseSync";
+import type { ImportValidationResult, AppMode } from "../types";
 
 interface SettingsViewProps {
-  watched: WatchlistMovie[];
-  movies: WatchlistMovie[];
-  tvProgressMap: TvProgressMap;
   onDataUpdated: () => void;
-  onNavigateToWatchlist?: () => void;
   theme?: AppTheme;
   onThemeChange?: (theme: AppTheme) => void;
   appMode?: AppMode;
-  onChangeAppMode?: (mode: AppMode) => void;
+  user?: User | null;
+  authReady?: boolean;
+  syncStatus?: SyncStatus;
+  lastSyncedAt?: Date | null;
+  onSignIn?: () => Promise<void>;
+  onSignOut?: () => Promise<void>;
+  onPullCloud?: () => Promise<void>;
+  onPushCloud?: () => Promise<void>;
 }
 
 const THEME_OPTIONS: { id: AppTheme; label: string }[] = [
   { id: "light", label: "Light" },
   { id: "dark", label: "Dark" },
-  { id: "system", label: "System" },
+  { id: "system", label: "Automatic" },
 ];
 
+function formatSyncTime(dt: Date | null | undefined): string {
+  if (!dt) return "";
+  return dt.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function getInitials(user: User | null | undefined): string {
+  const source = user?.displayName || user?.email || "";
+  if (!source) return "";
+  const parts = source.split(/[\s.@_-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return source.slice(0, 2).toUpperCase();
+}
+
 export function SettingsView({
-  watched,
-  movies,
-  tvProgressMap,
   onDataUpdated,
-  onNavigateToWatchlist,
   theme = "system",
   onThemeChange,
   appMode = "cinema",
-  onChangeAppMode,
+  user = null,
+  authReady = true,
+  syncStatus = "idle",
+  lastSyncedAt = null,
+  onSignIn,
+  onSignOut,
+  onPullCloud,
+  onPushCloud,
 }: SettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<"general" | "stats" | "data">("general");
   const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
-  const [exportNotification, setExportNotification] = useState<string | null>(null);
-  const [notification, setNotification] = useState<string | null>(null);
+  const [notification, setNotification] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<ImportValidationResult | null>(null);
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
   const [isProcessing, setIsProcessing] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState<"signin" | "signout" | "pull" | "push" | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isGaming = appMode === "gaming";
 
-  const librarySummary = useMemo(() => {
-    const cinemaCount = getLocalWatchlist().length;
-    const gamingCount = getLocalGamesWatchlist().length;
-    const episodesLogged = Object.values(tvProgressMap).reduce(
-      (sum, entry) => sum + (entry?.watchedEpisodes?.length || 0),
-      0
-    );
-    return {
-      cinemaCount,
-      gamingCount,
-      activePending: movies.length,
-      activeDone: watched.length,
-      episodesLogged,
-    };
-  }, [movies.length, watched.length, tvProgressMap, appMode]);
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.photoURL]);
+
+  const showToast = (text: string, type: "ok" | "err" = "ok") => {
+    setNotification({ type, text });
+    setTimeout(() => setNotification((prev) => (prev?.text === text ? null : prev)), 3500);
+  };
+
+  const handleSignInClick = async () => {
+    if (!onSignIn) return;
+    setCloudBusy("signin");
+    try {
+      await onSignIn();
+      showToast("Signed in and synced.");
+    } catch (err: any) {
+      showToast(err?.message || "Sign-in cancelled.", "err");
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handleSignOutClick = async () => {
+    if (!onSignOut) return;
+    setCloudBusy("signout");
+    try {
+      await onSignOut();
+      showToast("Signed out.");
+    } catch {
+      showToast("Sign-out failed.", "err");
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handlePullClick = async () => {
+    if (!onPullCloud) return;
+    if (!user) {
+      await handleSignInClick();
+      return;
+    }
+    setCloudBusy("pull");
+    try {
+      await onPullCloud();
+      showToast("Pulled from cloud.");
+    } catch {
+      showToast("Pull failed.", "err");
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handlePushClick = async () => {
+    if (!onPushCloud) return;
+    if (!user) {
+      await handleSignInClick();
+      return;
+    }
+    setCloudBusy("push");
+    try {
+      await onPushCloud();
+      showToast("Pushed to cloud.");
+    } catch {
+      showToast("Push failed.", "err");
+    } finally {
+      setCloudBusy(null);
+    }
+  };
 
   const handleExportToStorage = async () => {
     const result = await downloadBackupToStorage();
-    setExportNotification(result.success ? "Backup saved." : result.error || "Save failed.");
-    setTimeout(() => setExportNotification(null), 4000);
-  };
-
-  const handleShareToApps = async () => {
-    try {
-      const result = await shareBackupToApps();
-      if (result.success) {
-        setExportNotification("Backup shared.");
-      } else if (result.error) {
-        setExportNotification(result.error);
-      }
-    } catch {
-      setExportNotification("Share unavailable.");
-    }
-    setTimeout(() => setExportNotification(null), 4000);
+    showToast(result.success ? "Backup exported." : result.error || "Export failed.", result.success ? "ok" : "err");
   };
 
   const handleTriggerImport = () => {
@@ -143,8 +199,7 @@ export function SettingsView({
     try {
       const outcome = applyImportedBackup(validationResult.data, importMode);
       onDataUpdated();
-
-      setNotification(
+      showToast(
         importMode === "replace"
           ? `Restored ${outcome.totalItems} items.`
           : `Added ${outcome.newItemsAdded}, updated ${outcome.itemsUpdated}.`
@@ -172,61 +227,119 @@ export function SettingsView({
     resetAllLocalData();
     onDataUpdated();
     setShowResetConfirmModal(false);
-    setNotification("Data cleared.");
+    showToast("Local data cleared.");
   };
 
-  const renderThemePreview = (id: AppTheme) => {
+  const renderThemeMiniature = (id: AppTheme) => {
     const accent = isGaming ? "#30d158" : "#f5c518";
+
     if (id === "light") {
       return (
         <div
-          className="w-full h-14 rounded-xl overflow-hidden flex flex-col justify-between p-2"
+          className="w-full aspect-[4/5] max-w-[92px] mx-auto rounded-[16px] overflow-hidden p-2 flex flex-col justify-between ring-1 ring-inset ring-black/10 transition-transform duration-200 group-hover:scale-[1.02]"
           style={{ backgroundColor: "#f2f2f7" }}
         >
-          <div className="flex items-center justify-between">
-            <div className="w-8 h-1.5 rounded-full" style={{ backgroundColor: "#1c1c1e", opacity: 0.7 }} />
-            <div className="w-4 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
+          <div className="flex items-center justify-between pt-0.5 px-0.5">
+            <div className="w-5 h-1 rounded-full bg-[#1c1c1e]/40" />
+            <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: accent }} />
           </div>
-          <div className="flex gap-1.5">
-            <div className="flex-1 h-5 rounded-md" style={{ backgroundColor: "#ffffff" }} />
-            <div className="flex-1 h-5 rounded-md" style={{ backgroundColor: "#ffffff" }} />
+          <div className="space-y-1.5">
+            <div className="h-5 rounded-[6px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] flex items-center px-1.5 gap-1">
+              <div className="w-2.5 h-2.5 rounded-[3px]" style={{ backgroundColor: accent, opacity: 0.9 }} />
+              <div className="flex-1 h-1 rounded-full bg-[#1c1c1e]/20" />
+            </div>
+            <div className="h-5 rounded-[6px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] flex items-center px-1.5 gap-1">
+              <div className="w-2.5 h-2.5 rounded-[3px] bg-[#007aff]/25" />
+              <div className="flex-1 h-1 rounded-full bg-[#1c1c1e]/15" />
+            </div>
+            <div className="h-2.5 w-3/5 mx-auto rounded-full bg-[#1c1c1e]/12 mt-1" />
           </div>
         </div>
       );
     }
+
     if (id === "dark") {
       return (
         <div
-          className="w-full h-14 rounded-xl overflow-hidden flex flex-col justify-between p-2"
+          className="w-full aspect-[4/5] max-w-[92px] mx-auto rounded-[16px] overflow-hidden p-2 flex flex-col justify-between ring-1 ring-inset ring-white/12 transition-transform duration-200 group-hover:scale-[1.02]"
           style={{ backgroundColor: "#000000" }}
         >
-          <div className="flex items-center justify-between">
-            <div className="w-8 h-1.5 rounded-full" style={{ backgroundColor: "#f5f5f7", opacity: 0.8 }} />
-            <div className="w-4 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
+          <div className="flex items-center justify-between pt-0.5 px-0.5">
+            <div className="w-5 h-1 rounded-full bg-white/45" />
+            <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: accent }} />
           </div>
-          <div className="flex gap-1.5">
-            <div className="flex-1 h-5 rounded-md" style={{ backgroundColor: "#141416" }} />
-            <div className="flex-1 h-5 rounded-md" style={{ backgroundColor: "#141416" }} />
+          <div className="space-y-1.5">
+            <div className="h-5 rounded-[6px] bg-[#1c1c1e] ring-1 ring-inset ring-white/8 flex items-center px-1.5 gap-1">
+              <div className="w-2.5 h-2.5 rounded-[3px]" style={{ backgroundColor: accent, opacity: 0.95 }} />
+              <div className="flex-1 h-1 rounded-full bg-white/28" />
+            </div>
+            <div className="h-5 rounded-[6px] bg-[#1c1c1e] ring-1 ring-inset ring-white/8 flex items-center px-1.5 gap-1">
+              <div className="w-2.5 h-2.5 rounded-[3px] bg-[#0a84ff]/45" />
+              <div className="flex-1 h-1 rounded-full bg-white/20" />
+            </div>
+            <div className="h-2.5 w-3/5 mx-auto rounded-full bg-white/18 mt-1" />
           </div>
         </div>
       );
     }
+
     return (
-      <div className="w-full h-14 rounded-xl overflow-hidden grid grid-cols-2">
-        <div className="flex flex-col justify-between p-2 pr-1" style={{ backgroundColor: "#f2f2f7" }}>
-          <div className="w-5 h-1.5 rounded-full" style={{ backgroundColor: "#1c1c1e", opacity: 0.7 }} />
-          <div className="w-full h-5 rounded-md" style={{ backgroundColor: "#ffffff" }} />
+      <div className="w-full aspect-[4/5] max-w-[92px] mx-auto rounded-[16px] overflow-hidden grid grid-cols-2 ring-1 ring-inset ring-black/10 dark:ring-white/12 transition-transform duration-200 group-hover:scale-[1.02]">
+        <div className="p-2 pr-0 flex flex-col justify-between overflow-hidden" style={{ backgroundColor: "#f2f2f7" }}>
+          <div className="w-5 h-1 rounded-full bg-[#1c1c1e]/40 mt-0.5 ml-0.5" />
+          <div className="space-y-1.5">
+            <div className="h-5 rounded-l-[6px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] flex items-center pl-1.5 gap-1">
+              <div className="w-2.5 h-2.5 rounded-[3px] shrink-0" style={{ backgroundColor: accent }} />
+              <div className="flex-1 h-1 rounded-l-full bg-[#1c1c1e]/20" />
+            </div>
+            <div className="h-5 rounded-l-[6px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] flex items-center pl-1.5 gap-1">
+              <div className="w-2.5 h-2.5 rounded-[3px] shrink-0 bg-[#007aff]/25" />
+              <div className="flex-1 h-1 rounded-l-full bg-[#1c1c1e]/15" />
+            </div>
+            <div className="h-2.5 w-full rounded-l-full bg-[#1c1c1e]/12 mt-1 ml-2" />
+          </div>
         </div>
-        <div className="flex flex-col justify-between p-2 pl-1 items-end" style={{ backgroundColor: "#000000" }}>
-          <div className="w-4 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
-          <div className="w-full h-5 rounded-md" style={{ backgroundColor: "#141416" }} />
+        <div className="p-2 pl-0 flex flex-col justify-between overflow-hidden" style={{ backgroundColor: "#000000" }}>
+          <div className="flex justify-end pr-0.5 mt-0.5">
+            <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: accent }} />
+          </div>
+          <div className="space-y-1.5">
+            <div className="h-5 rounded-r-[6px] bg-[#1c1c1e] flex items-center pr-1.5">
+              <div className="w-full h-1 rounded-r-full bg-white/28" />
+            </div>
+            <div className="h-5 rounded-r-[6px] bg-[#1c1c1e] flex items-center pr-1.5">
+              <div className="w-full h-1 rounded-r-full bg-white/20" />
+            </div>
+            <div className="h-2.5 w-3/4 rounded-r-full bg-white/18 mt-1" />
+          </div>
         </div>
       </div>
     );
   };
 
+  const syncStatusColor =
+    syncStatus === "error" || syncStatus === "offline"
+      ? "text-rose-600 dark:text-rose-400"
+      : "text-[var(--text-3)]";
+
+  const statusLabel = !authReady
+    ? "Connecting to cloud…"
+    : !user
+    ? "Sign in to sync across devices"
+    : syncStatus === "syncing"
+    ? "Syncing…"
+    : syncStatus === "error"
+    ? "Sync error — try again"
+    : syncStatus === "offline"
+    ? "Offline"
+    : lastSyncedAt
+    ? `Synced · ${formatSyncTime(lastSyncedAt)}`
+    : "Cloud backup active";
+
+  const initials = getInitials(user);
+
   return (
-    <div id="settings-view" className="w-full max-w-5xl mx-auto py-1 sm:py-2 animate-in fade-in duration-200">
+    <div id="settings-view" className="w-full max-w-3xl mx-auto py-1 sm:py-2 animate-in fade-in duration-200 pb-24">
       <input
         ref={fileInputRef}
         type="file"
@@ -239,105 +352,245 @@ export function SettingsView({
         }}
       />
 
-      {/* Header + Segmented Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5 sm:mb-6">
-        <h2
-          className="text-2xl sm:text-[28px] font-bold tracking-[-0.03em] leading-tight"
-          style={{ color: "var(--text)" }}
-        >
+      {/* Apple Large Title Header */}
+      <div className="mb-7 px-0.5">
+        <h2 className="text-[30px] sm:text-[34px] font-bold tracking-[-0.035em] leading-[1.1] text-[var(--text)]">
           Settings
         </h2>
-
-        <div
-          className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-2xl w-full sm:w-auto"
-          style={{ backgroundColor: "var(--surface2)" }}
-          role="tablist"
-          aria-label="Settings sections"
-        >
-          {(
-            [
-              { id: "general", label: "General", icon: SlidersHorizontal },
-              { id: "stats", label: "Stats", icon: BarChart3 },
-              { id: "data", label: "Data", icon: Database },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                id={`settings-tab-${item.id}`}
-                onClick={() => setActiveTab(item.id)}
-                className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[36px] px-3 sm:px-4 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer whitespace-nowrap"
-                style={
-                  isActive
-                    ? {
-                        backgroundColor: "var(--surface)",
-                        color: "var(--text)",
-                        boxShadow: "var(--shadow-xs)",
-                      }
-                    : { color: "var(--text-3)" }
-                }
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
       </div>
 
-      {/* GENERAL TAB */}
-      {activeTab === "general" && (
-        <div id="general-settings-tab" className="space-y-4 sm:space-y-5 animate-in fade-in duration-200">
-          {/* Library Summary */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[
-              { label: isGaming ? "To Play" : "To Watch", value: librarySummary.activePending },
-              { label: isGaming ? "Played" : "Watched", value: librarySummary.activeDone },
-              { label: "Cinema", value: librarySummary.cinemaCount },
-              { label: "Gaming", value: librarySummary.gamingCount },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                className="rounded-2xl p-4"
-                style={{
-                  backgroundColor: "var(--surface)",
-                  boxShadow: "var(--shadow-xs)",
-                }}
-              >
-                <p className="text-xs font-medium" style={{ color: "var(--text-3)" }}>
-                  {stat.label}
-                </p>
-                <p
-                  className="text-2xl font-bold tracking-tight mt-1 tabular-nums"
-                  style={{ color: "var(--text)" }}
-                >
-                  {stat.value}
-                </p>
+      <div id="general-settings-tab" className="space-y-7 animate-in fade-in duration-200">
+          {/* Inline Feedback Toast */}
+          {notification && (
+            <div
+              role="status"
+              className={`rounded-[18px] px-4 py-3 flex items-center justify-between gap-3 text-[13px] animate-in fade-in slide-in-from-top-2 duration-200 ${
+                notification.type === "err"
+                  ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                  : "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {notification.type === "err" ? (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                )}
+                <span className="font-medium leading-snug">{notification.text}</span>
               </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-stretch">
-            {/* Appearance */}
-            {onThemeChange && (
-              <section
-                className="rounded-3xl p-5 flex flex-col gap-3.5"
-                style={{
-                  backgroundColor: "var(--surface)",
-                  boxShadow: "var(--shadow)",
-                }}
+              <button
+                type="button"
+                onClick={() => setNotification(null)}
+                className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0 transition-colors"
+                aria-label="Dismiss"
               >
-                <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: "var(--text)" }}>
-                  Appearance
-                </h3>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
+          {/* ACCOUNT & CLOUD GROUP (Apple ID style top card + inset rows) */}
+          <section aria-labelledby="settings-account-heading" className="space-y-2">
+            <h3
+              id="settings-account-heading"
+              className="text-[13px] font-medium text-[var(--text-3)] px-4"
+            >
+              Account
+            </h3>
+            <div className="brand-ambient-card rounded-[22px] overflow-hidden">
+              {/* Profile / Sign-in row */}
+              <div className="px-4 sm:px-5 py-4 flex items-center justify-between gap-3.5">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {user?.photoURL && !avatarFailed ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || user.email || "Account avatar"}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="w-[52px] h-[52px] rounded-full object-cover shrink-0 shadow-[var(--shadow-xs)]"
+                    />
+                  ) : (
+                    <div
+                      className="w-[52px] h-[52px] rounded-full flex items-center justify-center shrink-0 font-bold text-[17px] tracking-tight"
+                      style={{
+                        backgroundColor: user ? "var(--brand)" : "var(--brand-soft)",
+                        color: user ? "var(--brand-fg)" : "var(--brand-text)",
+                      }}
+                    >
+                      {user && initials ? initials : <Cloud className="w-6 h-6" />}
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <p className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--text)] truncate leading-snug">
+                      {!authReady
+                        ? "Connecting…"
+                        : user
+                        ? user.displayName || user.email || "Account"
+                        : "Cloud Sync"}
+                    </p>
+                    {user?.displayName && user?.email && (
+                      <p className="text-[13px] text-[var(--text-2)] truncate leading-snug">
+                        {user.email}
+                      </p>
+                    )}
+                    <p className={`text-[12px] mt-0.5 flex items-center gap-1.5 truncate ${syncStatusColor}`}>
+                      {syncStatus === "syncing" && (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0 text-[var(--brand-text)]" />
+                      )}
+                      <span className="truncate tabular-nums">{statusLabel}</span>
+                    </p>
+                  </div>
+                </div>
+
+                {!user && (
+                  <button
+                    id="settings-sign-in-btn"
+                    type="button"
+                    disabled={!authReady || cloudBusy !== null}
+                    onClick={handleSignInClick}
+                    className="inline-flex items-center gap-2 min-h-[38px] px-4 rounded-full text-[13px] font-semibold transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-50 whitespace-nowrap shadow-[0_3px_12px_var(--brand-shadow)]"
+                    style={{
+                      backgroundColor: "var(--brand)",
+                      color: "var(--brand-fg)",
+                    }}
+                  >
+                    {cloudBusy === "signin" ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="currentColor"
+                          d="M21.8 10.2h-9.8v3.9h5.6c-.2 1.3-1 2.4-2.1 3.1v2.6h3.4c2-1.8 3.1-4.5 3.1-7.6 0-.7-.1-1.3-.2-2z"
+                        />
+                        <path
+                          fill="currentColor"
+                          d="M12 22c2.8 0 5.2-.9 6.9-2.5l-3.4-2.6c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.7v2.7C4.4 19.7 7.9 22 12 22z"
+                        />
+                        <path
+                          fill="currentColor"
+                          d="M6.2 13.6c-.2-.6-.3-1.1-.3-1.6s.1-1.1.3-1.6V7.7H2.7C2.1 9 1.8 10.5 1.8 12s.3 3 .9 4.3l3.5-2.7z"
+                        />
+                        <path
+                          fill="currentColor"
+                          d="M12 6.1c1.5 0 2.9.5 4 1.6l3-3C17.2 3 14.8 2 12 2 7.9 2 4.4 4.3 2.7 7.7l3.5 2.7C7 7.9 9.3 6.1 12 6.1z"
+                        />
+                      </svg>
+                    )}
+                    <span>{cloudBusy === "signin" ? "Connecting…" : "Sign in"}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Hairline divider */}
+              <div className="h-[0.5px] bg-[var(--hairline)] mx-4 sm:mx-5" />
+
+              {/* Inset Sync Action Rows */}
+              <div className="divide-y divide-[var(--hairline)]">
+                <button
+                  id="settings-cloud-pull-btn"
+                  type="button"
+                  disabled={cloudBusy !== null || !authReady}
+                  onClick={handlePullClick}
+                  className="w-full min-h-[54px] px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04] active:bg-black/[0.06] dark:active:bg-white/[0.07] cursor-pointer disabled:opacity-50"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <span
+                      className="w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: "var(--brand-soft)",
+                        color: "var(--brand-text)",
+                      }}
+                    >
+                      {cloudBusy === "pull" ? (
+                        <Loader2 className="w-[17px] h-[17px] animate-spin" />
+                      ) : (
+                        <CloudDownload className="w-[17px] h-[17px]" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block text-[15px] font-medium text-[var(--text)] leading-tight">
+                        Pull from Cloud
+                      </span>
+                      <span className="block text-[12px] text-[var(--text-3)] mt-0.5 leading-tight truncate">
+                        Fetch latest saved library
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[var(--text-3)]/70 shrink-0" />
+                </button>
+
+                <button
+                  id="settings-cloud-push-btn"
+                  type="button"
+                  disabled={cloudBusy !== null || !authReady}
+                  onClick={handlePushClick}
+                  className="w-full min-h-[54px] px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04] active:bg-black/[0.06] dark:active:bg-white/[0.07] cursor-pointer disabled:opacity-50"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <span
+                      className="w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: "var(--brand-soft)",
+                        color: "var(--brand-text)",
+                      }}
+                    >
+                      {cloudBusy === "push" ? (
+                        <Loader2 className="w-[17px] h-[17px] animate-spin" />
+                      ) : (
+                        <CloudUpload className="w-[17px] h-[17px]" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block text-[15px] font-medium text-[var(--text)] leading-tight">
+                        Push to Cloud
+                      </span>
+                      <span className="block text-[12px] text-[var(--text-3)] mt-0.5 leading-tight truncate">
+                        Upload local changes now
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[var(--text-3)]/70 shrink-0" />
+                </button>
+
+                {user && (
+                  <button
+                    id="settings-sign-out-btn"
+                    type="button"
+                    disabled={cloudBusy !== null}
+                    onClick={handleSignOutClick}
+                    className="w-full min-h-[50px] px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04] active:bg-black/[0.06] dark:active:bg-white/[0.07] cursor-pointer disabled:opacity-50"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <span className="w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0 bg-black/[0.06] dark:bg-white/[0.08] text-[var(--text-2)]">
+                        {cloudBusy === "signout" ? (
+                          <Loader2 className="w-[16px] h-[16px] animate-spin" />
+                        ) : (
+                          <LogOut className="w-[16px] h-[16px]" />
+                        )}
+                      </span>
+                      <span className="text-[15px] font-medium text-[var(--text)] leading-tight">
+                        {cloudBusy === "signout" ? "Signing out…" : "Sign out"}
+                      </span>
+                    </div>
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* APPEARANCE GROUP (iOS Display & Brightness miniature style) */}
+          {onThemeChange && (
+            <section aria-labelledby="settings-appearance-heading" className="space-y-2">
+              <h3
+                id="settings-appearance-heading"
+                className="text-[13px] font-medium text-[var(--text-3)] px-4"
+              >
+                Appearance
+              </h3>
+              <div className="apple-inset-group rounded-[22px] px-4 sm:px-6 py-5">
                 <div
-                  className="grid grid-cols-3 gap-2.5 sm:gap-3"
+                  className="grid grid-cols-3 gap-4 sm:gap-6 max-w-md mx-auto"
                   role="radiogroup"
                   aria-label="Appearance"
                 >
@@ -351,430 +604,253 @@ export function SettingsView({
                         role="radio"
                         aria-checked={isSelected}
                         onClick={() => onThemeChange(opt.id)}
-                        className="flex flex-col items-start gap-2.5 p-2.5 rounded-2xl transition-all cursor-pointer active:scale-[0.98] text-left min-h-[44px]"
-                        style={{
-                          backgroundColor: isSelected ? "var(--brand-soft)" : "var(--surface2)",
-                          boxShadow: isSelected ? "0 0 0 2px var(--brand)" : "none",
-                        }}
+                        className="group flex flex-col items-center gap-2.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 rounded-2xl py-1 transition-opacity active:scale-[0.97]"
                       >
-                        {renderThemePreview(opt.id)}
-                        <div className="w-full flex items-center justify-between gap-1 px-0.5">
-                          <span
-                            className="text-xs font-semibold truncate"
-                            style={{ color: isSelected ? "var(--brand-text)" : "var(--text)" }}
-                          >
-                            {opt.label}
-                          </span>
-                          {isSelected && (
-                            <span
-                              className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
-                              style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
-                            >
-                              <Check className="w-2.5 h-2.5 stroke-[3]" />
-                            </span>
-                          )}
+                        <div
+                          className={`w-full max-w-[96px] p-[2px] rounded-[18px] transition-all duration-200 ${
+                            isSelected ? "ring-2 ring-[var(--brand)] ring-offset-2 ring-offset-[var(--surface)]" : ""
+                          }`}
+                        >
+                          {renderThemeMiniature(opt.id)}
                         </div>
+                        <span
+                          className={`text-[13px] transition-colors ${
+                            isSelected ? "font-semibold text-[var(--text)]" : "font-medium text-[var(--text-3)] group-hover:text-[var(--text-2)]"
+                          }`}
+                        >
+                          {opt.label}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="w-[22px] h-[22px] rounded-full flex items-center justify-center transition-all duration-200"
+                          style={
+                            isSelected
+                              ? {
+                                  backgroundColor: "var(--brand)",
+                                  color: "var(--brand-fg)",
+                                }
+                              : {
+                                  boxShadow: "inset 0 0 0 1.5px var(--border2)",
+                                }
+                          }
+                        >
+                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-              </section>
+              </div>
+              <p className="text-[12px] text-[var(--text-3)] px-4 leading-relaxed">
+                Automatic follows your device appearance preference.
+              </p>
+            </section>
+          )}
+
+          {/* DATA & BACKUP GROUP (Apple Inset Grouped Rows) */}
+          <section aria-labelledby="settings-data-heading" className="space-y-2">
+            <h3
+              id="settings-data-heading"
+              className="text-[13px] font-medium text-[var(--text-3)] px-4"
+            >
+              Data
+            </h3>
+
+            <div className="apple-inset-group rounded-[22px] overflow-hidden">
+              <button
+                id="settings-import-btn"
+                type="button"
+                onClick={handleTriggerImport}
+                className="w-full min-h-[56px] px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.04] active:bg-black/[0.05] dark:active:bg-white/[0.07] cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <span className="w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0 bg-[#007aff]/14 text-[#007aff] dark:bg-[#0a84ff]/20 dark:text-[#0a84ff]">
+                    <Upload className="w-[16px] h-[16px]" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block text-[15px] font-medium text-[var(--text)] leading-tight">
+                      Import Backup
+                    </span>
+                    <span className="block text-[12px] text-[var(--text-3)] mt-0.5 leading-tight truncate">
+                      Restore or merge from a JSON file
+                    </span>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[var(--text-3)]/70 shrink-0" />
+              </button>
+
+              <div className="h-[0.5px] bg-[var(--hairline)] ml-[60px] sm:ml-[64px]" />
+
+              <button
+                id="settings-export-btn"
+                type="button"
+                onClick={handleExportToStorage}
+                className="w-full min-h-[56px] px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.04] active:bg-black/[0.05] dark:active:bg-white/[0.07] cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <span className="w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0 bg-[#34c759]/14 text-[#248a3d] dark:bg-[#30d158]/20 dark:text-[#30d158]">
+                    <Download className="w-[16px] h-[16px]" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block text-[15px] font-medium text-[var(--text)] leading-tight">
+                      Export Backup
+                    </span>
+                    <span className="block text-[12px] text-[var(--text-3)] mt-0.5 leading-tight truncate">
+                      Download a local JSON snapshot
+                    </span>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[var(--text-3)]/70 shrink-0" />
+              </button>
+            </div>
+
+            {/* Inline Import Validation Error */}
+            {validationResult && !validationResult.valid && (
+              <div className="bg-rose-500/12 rounded-[18px] px-4 py-3 flex items-center justify-between gap-2 text-[13px] text-rose-700 dark:text-rose-300">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{validationResult.error || "Invalid backup file."}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelImport}
+                  className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-rose-500/15 cursor-pointer shrink-0"
+                  aria-label="Cancel import"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             )}
 
-            {/* Mode */}
-            {onChangeAppMode && (
-              <section
-                className="rounded-3xl p-5 flex flex-col gap-3.5"
-                style={{
-                  backgroundColor: "var(--surface)",
-                  boxShadow: "var(--shadow)",
-                }}
-              >
-                <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: "var(--text)" }}>
-                  Mode
-                </h3>
+            {/* Inline Import Preview Panel */}
+            {validationResult && validationResult.valid && validationResult.summary && (
+              <div className="apple-inset-group rounded-[22px] p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between gap-3 text-[13px]">
+                  <span className="font-semibold text-[var(--text)] truncate">
+                    {selectedFileName}
+                  </span>
+                  <span className="text-[var(--text-3)] tabular-nums shrink-0">
+                    {validationResult.summary.totalItems} items
+                  </span>
+                </div>
 
-                <div className="grid grid-cols-2 gap-2.5 flex-1">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[var(--surface2)]">
                   {(
                     [
-                      {
-                        id: "cinema" as const,
-                        label: "Cinema",
-                        count: librarySummary.cinemaCount,
-                        icon: Film,
-                        accent: "#f5c518",
-                      },
-                      {
-                        id: "gaming" as const,
-                        label: "Gaming",
-                        count: librarySummary.gamingCount,
-                        icon: Gamepad2,
-                        accent: "#30d158",
-                      },
+                      { id: "merge", label: "Merge" },
+                      { id: "replace", label: "Replace" },
                     ] as const
                   ).map((mode) => {
-                    const Icon = mode.icon;
-                    const active = appMode === mode.id;
+                    const active = importMode === mode.id;
                     return (
                       <button
                         key={mode.id}
                         type="button"
-                        id={`settings-mode-${mode.id}`}
-                        onClick={() => onChangeAppMode(mode.id)}
-                        className="flex flex-col items-start justify-between gap-3 p-4 rounded-2xl transition-all cursor-pointer active:scale-[0.98] text-left min-h-[88px]"
-                        style={{
-                          backgroundColor: active ? "var(--brand-soft)" : "var(--surface2)",
-                          boxShadow: active ? `0 0 0 2px ${mode.accent}` : "none",
-                        }}
+                        onClick={() => setImportMode(mode.id)}
+                        className={`min-h-[36px] rounded-full text-[13px] font-semibold transition-all cursor-pointer ${
+                          active
+                            ? mode.id === "replace"
+                              ? "bg-[var(--surface)] text-[#d70015] dark:text-[#ff453a] shadow-[var(--shadow-xs)]"
+                              : "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
+                            : "text-[var(--text-3)] hover:text-[var(--text)]"
+                        }`}
                       >
-                        <div className="w-full flex items-center justify-between">
-                          <div
-                            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                            style={{
-                              backgroundColor: active ? mode.accent : "var(--surface)",
-                              color: active ? "#0b0b0d" : "var(--text-2)",
-                            }}
-                          >
-                            <Icon className="w-4 h-4" />
-                          </div>
-                          {active && (
-                            <span
-                              className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
-                              style={{ backgroundColor: mode.accent, color: "#0b0b0d" }}
-                            >
-                              <Check className="w-2.5 h-2.5 stroke-[3]" />
-                            </span>
-                          )}
-                        </div>
-                        <div className="w-full flex items-baseline justify-between gap-2">
-                          <span
-                            className="text-sm font-semibold truncate"
-                            style={{ color: "var(--text)" }}
-                          >
-                            {mode.label}
-                          </span>
-                          <span
-                            className="text-xs font-medium tabular-nums"
-                            style={{ color: "var(--text-3)" }}
-                          >
-                            {mode.count}
-                          </span>
-                        </div>
+                        {mode.label}
                       </button>
                     );
                   })}
                 </div>
-              </section>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* STATS TAB */}
-      {activeTab === "stats" && (
-        <StatsView
-          watched={watched}
-          movies={movies}
-          tvProgressMap={tvProgressMap}
-          onNavigateToWatchlist={onNavigateToWatchlist}
-          appMode={appMode}
-        />
-      )}
-
-      {/* DATA TAB */}
-      {activeTab === "data" && (
-        <div id="data-settings-tab" className="space-y-4 animate-in fade-in duration-200">
-          {(notification || exportNotification) && (
-            <div className="bg-emerald-500/12 border border-emerald-600/25 dark:border-emerald-500/30 rounded-2xl p-3.5 flex items-center justify-between gap-2 text-emerald-800 dark:text-emerald-300 text-xs animate-in fade-in slide-in-from-top-2 duration-200">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="font-medium leading-snug">{notification || exportNotification}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setNotification(null);
-                  setExportNotification(null);
-                }}
-                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center hover:bg-emerald-500/10 cursor-pointer shrink-0"
-                aria-label="Dismiss"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-stretch">
-            {/* Backup */}
-            <section
-              className="rounded-3xl p-5 space-y-3.5"
-              style={{
-                backgroundColor: "var(--surface)",
-                boxShadow: "var(--shadow)",
-              }}
-            >
-              <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: "var(--text)" }}>
-                Backup
-              </h3>
-
-              <div className="space-y-2.5">
-                <button
-                  id="settings-card-export-btn"
-                  type="button"
-                  onClick={handleExportToStorage}
-                  className="w-full flex items-center justify-between p-3.5 rounded-2xl transition-all cursor-pointer active:scale-[0.99] text-left min-h-[58px]"
-                  style={{ backgroundColor: "var(--surface2)" }}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand-text)" }}
-                    >
-                      <Download className="w-4 h-4" />
-                    </div>
-                    <span className="text-sm font-semibold truncate" style={{ color: "var(--text)" }}>
-                      Download Backup
-                    </span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 shrink-0 ml-2" style={{ color: "var(--text-3)" }} />
-                </button>
-
-                <button
-                  id="share-to-apps-option-btn"
-                  type="button"
-                  onClick={handleShareToApps}
-                  className="w-full flex items-center justify-between p-3.5 rounded-2xl transition-all cursor-pointer active:scale-[0.99] text-left min-h-[58px]"
-                  style={{ backgroundColor: "var(--surface2)" }}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                      <Send className="w-4 h-4" />
-                    </div>
-                    <span className="text-sm font-semibold truncate" style={{ color: "var(--text)" }}>
-                      Share Backup
-                    </span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 shrink-0 ml-2" style={{ color: "var(--text-3)" }} />
-                </button>
-
-                <button
-                  id="settings-card-import-btn"
-                  type="button"
-                  onClick={handleTriggerImport}
-                  className="w-full flex items-center justify-between p-3.5 rounded-2xl transition-all cursor-pointer active:scale-[0.99] text-left min-h-[58px]"
-                  style={{ backgroundColor: "var(--surface2)" }}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-                      <Upload className="w-4 h-4" />
-                    </div>
-                    <span className="text-sm font-semibold truncate" style={{ color: "var(--text)" }}>
-                      Import Backup
-                    </span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 shrink-0 ml-2" style={{ color: "var(--text-3)" }} />
-                </button>
-              </div>
-
-              {validationResult && !validationResult.valid && (
-                <div className="bg-red-500/10 border border-red-500/25 rounded-2xl p-3 flex items-center justify-between gap-2 text-red-700 dark:text-red-300 text-xs animate-in fade-in">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-                    <span className="leading-snug">{validationResult.error}</span>
-                  </div>
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={handleCancelImport}
-                    className="p-2 rounded-lg hover:bg-red-500/10 cursor-pointer shrink-0"
-                    aria-label="Clear error"
+                    disabled={isProcessing}
+                    onClick={handleExecuteImport}
+                    className="flex-1 min-h-[42px] px-4 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-[13px] transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    {isProcessing ? (
+                      <span className="flex items-center justify-center gap-1.5">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Importing…</span>
+                      </span>
+                    ) : (
+                      <span>{importMode === "replace" ? "Replace Library" : "Merge Backup"}</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={handleCancelImport}
+                    className="min-h-[42px] px-5 rounded-full bg-[var(--surface2)] text-[var(--text)] font-medium text-[13px] transition-all cursor-pointer active:scale-[0.98]"
+                  >
+                    Cancel
                   </button>
                 </div>
-              )}
-
-              {validationResult && validationResult.valid && validationResult.summary && (
-                <div
-                  className="rounded-2xl p-4 space-y-3 animate-in fade-in slide-in-from-top-2"
-                  style={{ backgroundColor: "var(--bg)" }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="text-xs font-semibold flex items-center gap-1.5"
-                      style={{ color: "var(--text)" }}
-                    >
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span className="tabular-nums">
-                        {validationResult.summary.totalItems} items
-                      </span>
-                    </span>
-                    <span
-                      className="text-[11px] truncate max-w-[140px]"
-                      style={{ color: "var(--text-3)" }}
-                    >
-                      {selectedFileName}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl" style={{ backgroundColor: "var(--surface2)" }}>
-                    {(
-                      [
-                        { id: "merge", label: "Merge" },
-                        { id: "replace", label: "Replace" },
-                      ] as const
-                    ).map((mode) => {
-                      const active = importMode === mode.id;
-                      return (
-                        <button
-                          key={mode.id}
-                          type="button"
-                          onClick={() => setImportMode(mode.id)}
-                          className="min-h-[38px] rounded-lg text-xs font-semibold transition-all cursor-pointer"
-                          style={
-                            active
-                              ? {
-                                  backgroundColor: "var(--surface)",
-                                  color: mode.id === "replace" ? "#ff3b30" : "var(--text)",
-                                  boxShadow: "var(--shadow-xs)",
-                                }
-                              : { color: "var(--text-3)" }
-                          }
-                        >
-                          {mode.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isProcessing}
-                      onClick={handleExecuteImport}
-                      className="flex-1 min-h-[42px] px-4 rounded-xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50"
-                    >
-                      {isProcessing ? (
-                        <span className="flex items-center justify-center gap-1.5">
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          <span>Importing...</span>
-                        </span>
-                      ) : (
-                        <span>Import</span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isProcessing}
-                      onClick={handleCancelImport}
-                      className="min-h-[42px] px-4 rounded-xl font-medium text-xs transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--surface2)",
-                        color: "var(--text)",
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-
-            {/* Storage */}
-            <section
-              className="rounded-3xl p-5 flex flex-col justify-between gap-4"
-              style={{
-                backgroundColor: "var(--surface)",
-                boxShadow: "var(--shadow)",
-              }}
-            >
-              <div className="space-y-3.5">
-                <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: "var(--text)" }}>
-                  Storage
-                </h3>
-
-                <div className="space-y-2">
-                  {[
-                    { label: "Cinema", value: librarySummary.cinemaCount },
-                    { label: "Gaming", value: librarySummary.gamingCount },
-                    { label: "Episodes", value: librarySummary.episodesLogged },
-                  ].map((row) => (
-                    <div
-                      key={row.label}
-                      className="flex items-center justify-between px-3.5 py-3 rounded-2xl text-xs sm:text-sm"
-                      style={{ backgroundColor: "var(--surface2)" }}
-                    >
-                      <span style={{ color: "var(--text-2)" }}>{row.label}</span>
-                      <span className="font-semibold tabular-nums" style={{ color: "var(--text)" }}>
-                        {row.value}
-                      </span>
-                    </div>
-                  ))}
-                </div>
               </div>
+            )}
+          </section>
 
+          {/* DESTRUCTIVE GROUP (Separated iOS Settings pattern) */}
+          <section className="space-y-2 pt-1">
+            <div className="apple-inset-group rounded-[22px] overflow-hidden">
               <button
                 id="settings-reset-all-row-btn"
                 type="button"
                 onClick={() => setShowResetConfirmModal(true)}
-                className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-2xl bg-red-500/10 hover:bg-red-500/18 text-red-700 dark:text-red-300 font-semibold text-xs sm:text-sm transition-colors cursor-pointer active:scale-[0.99]"
+                className="w-full min-h-[52px] px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-rose-500/[0.06] active:bg-rose-500/[0.11] cursor-pointer"
               >
-                <Trash2 className="w-4 h-4 shrink-0" />
-                <span>Reset Data</span>
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <span className="w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0 bg-[#ff3b30]/12 text-[#d70015] dark:bg-[#ff453a]/18 dark:text-[#ff453a]">
+                    <Trash2 className="w-[16px] h-[16px]" />
+                  </span>
+                  <span className="text-[15px] font-medium text-[#d70015] dark:text-[#ff453a] leading-tight">
+                    Clear Local Data
+                  </span>
+                </div>
               </button>
-            </section>
-          </div>
-        </div>
-      )}
+            </div>
+          </section>
+      </div>
 
-      {/* Reset Confirmation Modal */}
+      {/* Apple-Style Reset Confirmation Sheet */}
       {showResetConfirmModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
           onClick={() => setShowResetConfirmModal(false)}
         >
           <div
-            className="border-t sm:border rounded-t-[28px] sm:rounded-3xl max-w-sm w-full p-5 sm:p-6 space-y-4 apple-glass-strong animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            style={{
-              borderColor: "var(--border)",
-              boxShadow: "var(--shadow-lg)",
-            }}
+            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-5 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className="w-10 h-1 rounded-full mx-auto -mt-1 sm:hidden"
-              style={{ backgroundColor: "var(--surface3)" }}
-            />
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-red-500/12 flex items-center justify-center text-red-600 dark:text-red-400 shrink-0">
-                <AlertTriangle className="w-5 h-5" />
+            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
+
+            <div className="flex flex-col items-center text-center space-y-2.5 pt-1">
+              <div className="w-12 h-12 rounded-2xl bg-[#ff3b30]/12 dark:bg-[#ff453a]/18 flex items-center justify-center text-[#d70015] dark:text-[#ff453a]">
+                <AlertTriangle className="w-6 h-6" />
               </div>
               <div className="space-y-1">
-                <h3 className="text-sm font-bold" style={{ color: "var(--text)" }}>
-                  Reset all data?
+                <h3 className="text-[17px] font-bold tracking-[-0.02em] text-[var(--text)]">
+                  Clear local data?
                 </h3>
-                <p className="text-xs leading-relaxed" style={{ color: "var(--text-3)" }}>
-                  Clears all saved items and progress from this device.
+                <p className="text-[13px] leading-relaxed text-[var(--text-3)] max-w-[260px] mx-auto">
+                  This removes all saved items and progress from this device.
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+            <div className="flex flex-col gap-2">
               <button
                 id="modal-confirm-reset-btn"
                 type="button"
                 onClick={handleExecuteReset}
-                className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-xs sm:text-sm transition-all cursor-pointer active:scale-[0.98]"
+                className="w-full min-h-[46px] px-4 rounded-full bg-[#ff3b30] hover:bg-[#e03329] dark:bg-[#ff453a] dark:hover:bg-[#ff5a50] text-white font-semibold text-[15px] transition-all cursor-pointer active:scale-[0.98]"
               >
-                Reset
+                Clear Data
               </button>
               <button
                 type="button"
                 onClick={() => setShowResetConfirmModal(false)}
-                className="min-h-[44px] py-2.5 px-4 rounded-xl font-medium text-xs sm:text-sm transition-all cursor-pointer"
-                style={{
-                  backgroundColor: "var(--surface2)",
-                  color: "var(--text)",
-                }}
+                className="w-full min-h-[46px] px-4 rounded-full bg-[var(--surface2)] text-[var(--text)] font-medium text-[15px] transition-all cursor-pointer active:scale-[0.98]"
               >
                 Cancel
               </button>

@@ -1,0 +1,266 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and theme preference stored at users/{userId}.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "User email address (private PII, owner-only read)."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name from Google Auth."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Avatar photo URL from Google Auth."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "description": "Preferred UI theme mode."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "theme", "createdAt", "updatedAt"]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "A movie, TV series, anime, or video game tracked in the user's Bucklist.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching the path itemId."
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "tmdb_id": {
+          "type": "number",
+          "description": "External TMDB or RAWG numeric identifier."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Title of the movie, series, or game."
+        },
+        "poster_path": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Poster path or image URL."
+        },
+        "release_year": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "4-digit release year string."
+        },
+        "media_type": {
+          "type": "string",
+          "enum": ["movie", "tv", "game", "anime"],
+          "description": "Type of media item."
+        },
+        "genres": {
+          "type": "array",
+          "description": "Bounded list of up to 20 genre names."
+        },
+        "platforms": {
+          "type": "array",
+          "description": "Bounded list of up to 25 streaming or gaming platforms."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["must_watch", "very_interested", "wanna_see", "maybe_later"],
+          "description": "Watch or play priority level."
+        },
+        "watched": {
+          "type": "boolean",
+          "description": "Whether the item is marked watched or played."
+        },
+        "watched_date": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Date watched or played (YYYY-MM-DD or ISO)."
+        },
+        "watched_source": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Where watched (ott, theatre, other)."
+        },
+        "watched_platform": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Platform or storefront used when watched or played."
+        },
+        "rating": {
+          "type": "number",
+          "description": "User rating from 0 to 5."
+        },
+        "created_at": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Client ISO timestamp when item was added."
+        },
+        "metacritic": {
+          "type": "number",
+          "description": "Optional Metacritic score (0 to 100)."
+        },
+        "play_status": {
+          "type": "string",
+          "enum": ["backlog", "playing", "beaten", "dropped"],
+          "description": "Gaming status."
+        },
+        "hours_played": {
+          "type": "number",
+          "description": "Hours played by user."
+        },
+        "playtime_hours": {
+          "type": "number",
+          "description": "Average game playtime estimate."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last sync write."
+        }
+      },
+      "required": ["id", "userId", "tmdb_id", "title", "genres", "platforms", "watched", "created_at", "updatedAt"]
+    },
+    "TvProgress": {
+      "title": "TvProgress",
+      "description": "Tracked episode progress and season ratings for a TV series.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "tmdbId": {
+          "type": "number",
+          "description": "TMDB numeric identifier matching the document ID."
+        },
+        "watchedEpisodes": {
+          "type": "array",
+          "description": "Bounded list of episode keys (up to 3000)."
+        },
+        "totalEpisodes": {
+          "type": "number",
+          "description": "Total episode count for the series."
+        },
+        "seasonRatings": {
+          "type": "object",
+          "description": "Map of season numbers to ratings."
+        },
+        "lastUpdated": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when progress was last synced."
+        }
+      },
+      "required": ["userId", "tmdbId", "watchedEpisodes", "lastUpdated"]
+    },
+    "Collection": {
+      "title": "Collection",
+      "description": "A user-created collection grouping watchlist items.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Collection ID matching path collectionId."
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Name of the collection."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional description."
+        },
+        "movie_ids": {
+          "type": "array",
+          "description": "Bounded list of up to 1000 WatchlistItem IDs."
+        },
+        "created_at": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Client ISO timestamp when created."
+        },
+        "updated_at": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Client ISO timestamp when updated."
+        },
+        "is_custom": {
+          "type": "boolean",
+          "description": "Whether created manually by user."
+        },
+        "cover_poster": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional cover poster path or URL."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last sync write."
+        }
+      },
+      "required": ["id", "userId", "name", "movie_ids", "created_at", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and synced theme preferences."
+    },
+    "/users/{userId}/watchlist/{itemId}": {
+      "schema": { "$ref": "#/entities/WatchlistItem" },
+      "description": "Movies, TV series, anime, and games tracked by the user."
+    },
+    "/users/{userId}/tv_progress/{tmdbId}": {
+      "schema": { "$ref": "#/entities/TvProgress" },
+      "description": "Watched episode lists and season ratings per TV series."
+    },
+    "/users/{userId}/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/Collection" },
+      "description": "Custom user collections referencing watchlist items."
+    }
+  }
+}

@@ -255,28 +255,18 @@ export const StatsView: React.FC<StatsViewProps> = ({
     return (
       <div
         id="stats-empty-state"
-        className="border rounded-3xl p-6 text-center max-w-sm mx-auto my-2 space-y-3"
-        style={{
-          backgroundColor: "var(--surface)",
-          borderColor: "var(--border)",
-          boxShadow: "var(--shadow)",
-        }}
+        className="brand-ambient-card rounded-3xl p-7 text-center max-w-sm mx-auto my-2 space-y-3"
       >
         <div
-          className="w-10 h-10 rounded-2xl border flex items-center justify-center mx-auto"
-          style={{
-            backgroundColor: "var(--brand-soft)",
-            borderColor: "var(--brand-border)",
-            color: "var(--brand-text)",
-          }}
+          className="w-11 h-11 rounded-2xl flex items-center justify-center mx-auto bg-[var(--brand-soft)] text-[var(--brand-text)]"
         >
           <Award className="w-5 h-5" />
         </div>
         <div className="space-y-1">
-          <h3 className="text-sm font-bold" style={{ color: "var(--text)" }}>
+          <h3 className="text-sm font-bold text-[var(--text)]">
             {isGaming ? "No Played Games Yet" : "No Watched History Yet"}
           </h3>
-          <p className="text-xs leading-relaxed" style={{ color: "var(--text-3)" }}>
+          <p className="text-xs leading-relaxed text-[var(--text-3)]">
             {isGaming
               ? "Mark games as played to unlock playtime, platform, and genre stats."
               : "Mark movies and series as watched to unlock viewing stats."}
@@ -286,11 +276,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
           <button
             type="button"
             onClick={onNavigateToWatchlist}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-semibold text-xs shadow-xs transition-all cursor-pointer active:scale-[0.98]"
-            style={{
-              backgroundColor: "var(--brand)",
-              color: "var(--brand-fg)",
-            }}
+            className="inline-flex items-center gap-1.5 h-[36px] px-4 rounded-full font-semibold text-xs bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] shadow-[0_3px_12px_var(--brand-shadow)] transition-all cursor-pointer active:scale-[0.97]"
           >
             {isGaming ? <Gamepad2 className="w-3.5 h-3.5" /> : <Film className="w-3.5 h-3.5" />}
             <span>{isGaming ? "Go to Backlog" : "Go to Watchlist"}</span>
@@ -310,50 +296,27 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
   return (
     <div id="stats-dashboard" className="w-full space-y-3 animate-in fade-in duration-200">
-      {/* Hero Banner */}
-      <div
-        className="border rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5"
-        style={{
-          backgroundColor: "var(--surface)",
-          borderColor: "var(--border)",
-          boxShadow: "var(--shadow)",
-        }}
-      >
+      {/* Hero Banner with signature directional brand wash */}
+      <div className="brand-ambient-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div
-            className="w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0"
-            style={{
-              backgroundColor: "var(--brand-soft)",
-              borderColor: "var(--brand-border)",
-              color: "var(--brand-text)",
-            }}
-          >
+          <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 bg-[var(--brand-soft)] text-[var(--brand-text)]">
             <Clock className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-baseline gap-2">
-              <span
-                className="text-2xl font-bold tracking-tight leading-none tabular-nums"
-                style={{ color: "var(--text)" }}
-              >
+              <span className="text-3xl font-bold tracking-[-0.03em] leading-none tabular-nums text-[var(--text)]">
                 {statsSummary.totalHours}
               </span>
-              <span
-                className="text-xs font-bold uppercase tracking-wider"
-                style={{ color: "var(--brand-text)" }}
-              >
+              <span className="text-xs font-bold uppercase tracking-wider text-[var(--brand-text)]">
                 {isGaming ? "Hours Played" : "Hours Watched"}
               </span>
-              <span
-                className="text-[11px] font-medium hidden sm:inline tabular-nums"
-                style={{ color: "var(--text-3)" }}
-              >
-                (~{(statsSummary.totalHours / 24).toFixed(1)} days)
+              <span className="text-[11px] font-medium hidden sm:inline tabular-nums text-[var(--text-3)]">
+                ~{(statsSummary.totalHours / 24).toFixed(1)} days
               </span>
             </div>
-            <p className="text-[11px] mt-1" style={{ color: "var(--text-3)" }}>
+            <p className="text-xs mt-1.5 text-[var(--text-3)]">
               Across{" "}
-              <span className="font-semibold" style={{ color: "var(--text)" }}>
+              <span className="font-semibold text-[var(--text)]">
                 {statsSummary.totalWatchedCount} {isGaming ? (statsSummary.totalWatchedCount === 1 ? "game" : "games") : "titles"}
               </span>
               {isGaming ? (
@@ -363,8 +326,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   {(statsSummary.beatenCount > 0 || statsSummary.droppedCount > 0) && ")"}
                   {statsSummary.avgMetacritic !== null && (
                     <>
-                      {" "}•{" "}
-                      <span className="font-semibold tabular-nums" style={{ color: "var(--text)" }}>
+                      {" "}·{" "}
+                      <span className="font-semibold tabular-nums text-[var(--text)]">
                         {statsSummary.avgMetacritic} avg Meta
                       </span>
                     </>
@@ -380,8 +343,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
               )}
               {statsSummary.avgRating !== "—" && (
                 <>
-                  {" "}•{" "}
-                  <span className="font-semibold tabular-nums" style={{ color: "var(--brand-text)" }}>
+                  {" "}·{" "}
+                  <span className="font-semibold tabular-nums text-[var(--brand-text)]">
                     {statsSummary.avgRating}★ avg
                   </span>
                 </>
@@ -390,17 +353,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
           </div>
         </div>
 
-        {/* Time Filter Segmented Control */}
-        <div
-          className="grid grid-cols-4 w-full sm:w-auto sm:inline-flex items-center gap-0.5 p-1 rounded-xl border text-[11px] shrink-0"
-          style={{
-            backgroundColor: "var(--surface2)",
-            borderColor: "var(--hairline)",
-          }}
-        >
+        {/* Classic iOS Segmented Control */}
+        <div className="grid grid-cols-4 w-full sm:w-auto sm:inline-flex items-center gap-0.5 p-1 rounded-full bg-[var(--surface2)]/90 text-[11px] shrink-0">
           {(
             [
-              { id: "all", label: "All Time" },
+              { id: "all", label: "All" },
               { id: "year", label: String(new Date().getFullYear()) },
               { id: "month", label: "Month" },
               { id: "week", label: "Week" },
@@ -411,14 +368,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
               type="button"
               id={`stats-filter-${f.id}`}
               onClick={() => setTimeFilter(f.id)}
-              className={`min-h-[38px] sm:min-h-[28px] px-2 sm:px-2.5 py-1 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                timeFilter === f.id ? "shadow-xs" : "hover:opacity-90"
-              }`}
-              style={
+              className={`min-h-[34px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-full font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 timeFilter === f.id
-                  ? { backgroundColor: "var(--brand)", color: "var(--brand-fg)" }
-                  : { color: "var(--text-2)" }
-              }
+                  ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
+                  : "text-[var(--text-3)] hover:text-[var(--text)]"
+              }`}
             >
               {f.label}
             </button>
@@ -431,25 +385,18 @@ export const StatsView: React.FC<StatsViewProps> = ({
         type="button"
         id="stats-toggle-charts-btn"
         onClick={() => setChartsExpanded(!chartsExpanded)}
-        className="w-full flex items-center justify-between px-4 py-2.5 rounded-2xl border transition-all cursor-pointer group"
-        style={{
-          backgroundColor: "var(--surface)",
-          borderColor: "var(--border)",
-          color: "var(--text)",
-          boxShadow: "var(--shadow-xs)",
-        }}
+        className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-[var(--surface)] shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)] transition-all cursor-pointer group"
       >
-        <div className="flex items-center gap-2 text-xs font-semibold">
-          <BarChart2
-            className="w-4 h-4 group-hover:scale-105 transition-transform"
-            style={{ color: "var(--brand-text)" }}
-          />
-          <span>{chartsExpanded ? "Hide Visual Charts & Graphs" : "View Visual Charts & Breakdown"}</span>
+        <div className="flex items-center gap-2.5 text-xs font-semibold text-[var(--text)]">
+          <div className="w-7 h-7 rounded-xl bg-[var(--brand-soft)] flex items-center justify-center">
+            <BarChart2 className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+          </div>
+          <span>{chartsExpanded ? "Hide Charts & Breakdown" : "Charts & Breakdown"}</span>
         </div>
-        <div className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: "var(--text-3)" }}>
-          <span>{chartsExpanded ? "Collapse" : "Expand"}</span>
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-3)]">
+          <span>{chartsExpanded ? "Hide" : "Show"}</span>
           {chartsExpanded ? (
-            <ChevronUp className="w-3.5 h-3.5" style={{ color: "var(--brand-text)" }} />
+            <ChevronUp className="w-3.5 h-3.5 text-[var(--brand-text)]" />
           ) : (
             <ChevronDown className="w-3.5 h-3.5" />
           )}
@@ -461,14 +408,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         <div className="space-y-3 animate-in fade-in slide-in-from-top-1 duration-200">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Format Donut */}
-            <div
-              className="border rounded-3xl p-4 space-y-2"
-              style={{
-                backgroundColor: "var(--surface)",
-                borderColor: "var(--border)",
-                boxShadow: "var(--shadow-xs)",
-              }}
-            >
+            <div className="rounded-3xl p-4 sm:p-5 space-y-2 bg-[var(--surface)] shadow-[var(--shadow-xs)]">
               <div className="flex items-center justify-between pb-1">
                 <div className="flex items-center gap-1.5">
                   {isGaming ? (
@@ -571,14 +511,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
             </div>
 
             {/* Top Rated Genres */}
-            <div
-              className="border rounded-3xl p-4 space-y-2"
-              style={{
-                backgroundColor: "var(--surface)",
-                borderColor: "var(--border)",
-                boxShadow: "var(--shadow-xs)",
-              }}
-            >
+            <div className="rounded-3xl p-4 sm:p-5 space-y-2 bg-[var(--surface)] shadow-[var(--shadow-xs)]">
               <div className="flex items-center justify-between pb-1">
                 <div className="flex items-center gap-1.5">
                   <Star
@@ -649,14 +582,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Most Watched Genres */}
-            <div
-              className="border rounded-3xl p-4 space-y-2"
-              style={{
-                backgroundColor: "var(--surface)",
-                borderColor: "var(--border)",
-                boxShadow: "var(--shadow-xs)",
-              }}
-            >
+            <div className="rounded-3xl p-4 sm:p-5 space-y-2 bg-[var(--surface)] shadow-[var(--shadow-xs)]">
               <div className="flex items-center justify-between pb-1">
                 <div className="flex items-center gap-1.5">
                   <Flame className="w-3.5 h-3.5 text-orange-500" />
@@ -710,50 +636,37 @@ export const StatsView: React.FC<StatsViewProps> = ({
             </div>
 
             {/* Ratings Histogram */}
-            <div
-              className="border rounded-3xl p-4 space-y-2"
-              style={{
-                backgroundColor: "var(--surface)",
-                borderColor: "var(--border)",
-                boxShadow: "var(--shadow-xs)",
-              }}
-            >
+            <div className="rounded-3xl p-4 sm:p-5 space-y-2 bg-[var(--surface)] shadow-[var(--shadow-xs)]">
               <div className="flex items-center justify-between pb-1">
                 <div className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--brand-text)" }} />
-                  <h3 className="text-xs font-bold" style={{ color: "var(--text)" }}>
-                    Rating Curve (1★ - 5★)
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                  <h3 className="text-xs font-bold text-[var(--text)]">
+                    Rating Curve (1★ – 5★)
                   </h3>
                 </div>
-                <span className="text-[10px]" style={{ color: "var(--text-3)" }}>
+                <span className="text-[10px] text-[var(--text-3)]">
                   Distribution
                 </span>
               </div>
 
               <div className="h-40 w-full flex items-end justify-between gap-3 pt-4 pb-1 px-4">
                 {statsSummary.ratingHistogram.map((item) => {
-                  const heightPct = item.count > 0 ? Math.max(15, (item.count / maxHistCount) * 100) : 4;
+                  const heightPct = item.count > 0 ? Math.max(15, (item.count / maxHistCount) * 100) : 6;
                   return (
                     <div key={item.stars} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end group">
-                      <span
-                        className="text-[10px] font-semibold tabular-nums"
-                        style={{ color: "var(--text-3)" }}
-                      >
+                      <span className="text-[10px] font-semibold tabular-nums text-[var(--text-3)]">
                         {item.count}
                       </span>
-                      <div
-                        className="w-full max-w-[28px] h-24 rounded-t-md flex items-end overflow-hidden"
-                        style={{ backgroundColor: "var(--surface2)" }}
-                      >
+                      <div className="w-full max-w-[26px] h-24 rounded-full flex items-end overflow-hidden bg-[var(--surface2)]">
                         <div
-                          className="w-full rounded-t-md transition-all duration-300 group-hover:brightness-110"
+                          className="w-full rounded-full transition-all duration-300 group-hover:brightness-110"
                           style={{
                             height: `${heightPct}%`,
                             backgroundColor: item.color,
                           }}
                         />
                       </div>
-                      <span className="text-[11px] font-bold" style={{ color: "var(--text)" }}>
+                      <span className="text-[11px] font-bold text-[var(--text)]">
                         {item.stars}
                       </span>
                     </div>

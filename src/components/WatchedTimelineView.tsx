@@ -1,21 +1,16 @@
 import React, { useState, useMemo } from "react";
 import {
   CalendarDays,
-  Film,
-  Tv,
-  Sparkles,
   Star,
   Trash2,
   ArrowUpDown,
   ListOrdered,
   ChevronDown,
   ChevronsUpDown,
-  Gamepad2,
 } from "lucide-react";
 import type { WatchlistMovie, TimelinePeriod, AppMode } from "../types";
 import type { TvProgressMap } from "../lib/storage";
 import { getPosterUrl } from "../lib/api";
-import { OttBadge } from "./OttBadge";
 import { DatePickerPopover } from "./DatePickerPopover";
 
 function checkIsAnime(item: WatchlistMovie): boolean {
@@ -233,14 +228,7 @@ export function WatchedTimelineView({
   if (items.length === 0) {
     return (
       <div className="py-12 flex flex-col items-center justify-center text-center px-4">
-        <div
-          className="w-12 h-12 rounded-2xl border flex items-center justify-center mb-3"
-          style={{
-            backgroundColor: "var(--surface)",
-            borderColor: "var(--border)",
-            color: "var(--brand-text)",
-          }}
-        >
+        <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3 bg-[var(--brand-soft)] text-[var(--brand-text)]">
           <CalendarDays className="w-6 h-6" />
         </div>
         <h3 className="text-sm font-semibold mb-1" style={{ color: "var(--text)" }}>
@@ -420,34 +408,37 @@ export function WatchedTimelineView({
                     const totalEpCount = progressData?.totalEpisodes;
                     const itemDateStr = getItemDateString(item);
 
+                    const watchedPlat = item.watched_platform || (item.platforms || [])[0];
+                    const typeLabel =
+                      isGaming || item.media_type === "game"
+                        ? "Game"
+                        : isAnime
+                        ? "Anime"
+                        : isTv
+                        ? "Series"
+                        : "Movie";
+
                     return (
                       <div
                         key={`desktop-item-${item.id}`}
                         id={`timeline-card-desktop-${item.id}`}
                         onClick={() => onItemClick(item)}
-                        className="group apple-card-interactive rounded-2xl p-3.5 flex gap-3.5 cursor-pointer relative"
+                        className="group rounded-[20px] p-3.5 flex gap-3.5 cursor-pointer relative bg-[var(--surface)] shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)] transition-all duration-200"
                       >
-                        <div
-                          className="relative w-16 aspect-[2/3] shrink-0 rounded-xl overflow-hidden border"
-                          style={{
-                            backgroundColor: "var(--surface2)",
-                            borderColor: "var(--hairline)",
-                          }}
-                        >
+                        <div className="relative w-[62px] aspect-[2/3] shrink-0 rounded-[12px] overflow-hidden bg-[var(--surface2)] shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
                           <img
                             src={poster || FALLBACK_POSTER}
                             alt={item.title}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                            className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
                             referrerPolicy="no-referrer"
                           />
                         </div>
 
-                        <div className="flex-1 min-w-0 flex flex-col justify-between">
-                          <div>
-                            <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+                          <div className="space-y-1">
+                            <div className="flex items-start justify-between gap-2.5">
                               <h4
-                                className="text-sm font-bold line-clamp-1 leading-snug"
-                                style={{ color: "var(--text)" }}
+                                className="text-[15px] font-semibold tracking-[-0.015em] line-clamp-1 leading-snug text-[var(--text)]"
                                 title={item.title}
                               >
                                 {item.title}
@@ -459,80 +450,63 @@ export function WatchedTimelineView({
                                   e.stopPropagation();
                                   onRateClick(item, item.rating || 5);
                                 }}
-                                className="inline-flex items-center gap-1 h-[24px] px-2.5 rounded-full text-[11px] font-semibold transition-all active:scale-95 cursor-pointer shrink-0 tabular-nums"
+                                className="inline-flex items-center gap-1 h-[24px] px-1.5 -mr-1.5 rounded-lg text-[13px] font-semibold transition-colors hover:bg-[var(--brand-soft)] active:scale-95 cursor-pointer shrink-0 tabular-nums"
                                 style={{
-                                  backgroundColor: "var(--brand-soft)",
-                                  color: "var(--brand-text)",
+                                  color: item.rating ? "var(--text)" : "var(--text-3)",
                                 }}
                                 title="Click to edit rating"
                               >
-                                <Star className="w-3 h-3" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+                                <Star
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={
+                                    item.rating
+                                      ? { fill: "var(--brand)", color: "var(--brand)" }
+                                      : { color: "var(--text-3)" }
+                                  }
+                                />
                                 <span>{item.rating ? item.rating : "Rate"}</span>
                               </button>
                             </div>
 
-                            <div className="flex items-center gap-1.5 mt-1.5 flex-wrap text-xs" style={{ color: "var(--text-3)" }}>
-                              {isGaming || item.media_type === "game" ? (
-                                <span
-                                  className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full font-medium text-[10px] leading-none"
-                                  style={{
-                                    backgroundColor: "var(--brand-soft)",
-                                    color: "var(--brand-text)",
-                                  }}
-                                >
-                                  <Gamepad2 className="w-2.5 h-2.5" />
-                                  <span>Game</span>
-                                </span>
-                              ) : isAnime ? (
-                                <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-purple-500/[0.10] dark:bg-purple-400/[0.13] text-purple-700 dark:text-purple-300 font-medium text-[10px] leading-none">
-                                  <Sparkles className="w-2.5 h-2.5" />
-                                  <span>Anime</span>
-                                </span>
-                              ) : isTv ? (
-                                <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-sky-500/[0.10] dark:bg-sky-400/[0.13] text-sky-700 dark:text-sky-300 font-medium text-[10px] leading-none">
-                                  <Tv className="w-2.5 h-2.5" />
-                                  <span>Series</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-amber-500/[0.14] dark:bg-amber-400/[0.20] ring-1 ring-inset ring-amber-600/22 dark:ring-amber-400/28 text-amber-800 dark:text-amber-200 font-semibold text-[10px] leading-none">
-                                  <Film className="w-2.5 h-2.5" />
-                                  <span>Movie</span>
-                                </span>
-                              )}
-
-                              {(isGaming || item.media_type === "game") && item.play_status === "dropped" && (
-                                <span className="inline-flex items-center h-[20px] px-2 rounded-full bg-rose-500/[0.10] dark:bg-rose-400/[0.13] text-rose-700 dark:text-rose-300 font-medium text-[10px] leading-none">
-                                  Dropped
-                                </span>
-                              )}
-
-                              {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
-                                <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--text-2)" }}>
-                                  {item.hours_played}h
-                                </span>
-                              )}
-
+                            {/* Minimal unboxed metadata line */}
+                            <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-3)] min-w-0 truncate">
+                              <span className="shrink-0">{typeLabel}</span>
                               {item.release_year && (
-                                <span className="font-medium tabular-nums text-[11px]">{item.release_year}</span>
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="tabular-nums shrink-0">{item.release_year}</span>
+                                </>
                               )}
-
-                              {(() => {
-                                const watchedPlat = item.watched_platform || (item.platforms || [])[0];
-                                if (!watchedPlat) return null;
-                                return (
-                                  <div className="flex items-center gap-1 ml-auto">
-                                    <OttBadge platform={watchedPlat} size="xs" />
-                                  </div>
-                                );
-                              })()}
+                              {watchedPlat && (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="font-medium text-[var(--text-2)] truncate">
+                                    {watchedPlat}
+                                  </span>
+                                </>
+                              )}
+                              {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="tabular-nums shrink-0">{item.hours_played}h</span>
+                                </>
+                              )}
+                              {(isGaming || item.media_type === "game") && item.play_status === "dropped" && (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="font-medium text-rose-600 dark:text-rose-400 shrink-0">
+                                    Dropped
+                                  </span>
+                                </>
+                              )}
                             </div>
                           </div>
 
                           <div
-                            className="pt-1.5 mt-2 flex items-center justify-between gap-2"
+                            className="pt-2 flex items-center justify-between gap-2"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-3 min-w-0">
                               <DatePickerPopover
                                 value={item.watched_date || itemDateStr}
                                 onChange={(newDate) => onUpdateWatchedDate(item, newDate)}
@@ -544,14 +518,10 @@ export function WatchedTimelineView({
                                 <button
                                   type="button"
                                   onClick={() => onOpenTvDrawer(item)}
-                                  className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full text-[11px] font-medium transition-all active:scale-95 cursor-pointer"
-                                  style={{
-                                    backgroundColor: "var(--surface2)",
-                                    color: "var(--text)",
-                                  }}
+                                  className="inline-flex items-center gap-1 h-[26px] px-1.5 rounded-lg text-[12px] font-medium text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface2)] transition-colors active:scale-95 cursor-pointer tabular-nums"
                                 >
-                                  <ListOrdered className="w-3 h-3" style={{ color: "var(--brand-text)" }} />
-                                  <span className="tabular-nums">
+                                  <ListOrdered className="w-3.5 h-3.5 text-[var(--text-3)]" />
+                                  <span>
                                     {watchedEpCount > 0
                                       ? `${watchedEpCount}${totalEpCount ? `/${totalEpCount}` : ""} Ep`
                                       : "Ep"}
@@ -563,12 +533,9 @@ export function WatchedTimelineView({
                             <button
                               type="button"
                               onClick={() => onDeleteClick(item.id)}
-                              className="w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-rose-500/12 hover:text-rose-500"
-                              style={{
-                                backgroundColor: "var(--surface2)",
-                                color: "var(--text-3)",
-                              }}
+                              className="w-7 h-7 -mr-1 rounded-full flex items-center justify-center transition-all cursor-pointer text-[var(--text-3)]/55 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:opacity-100 hover:bg-rose-500/12 hover:text-rose-500"
                               title="Delete"
+                              aria-label="Delete"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -593,7 +560,11 @@ export function WatchedTimelineView({
             <div key={`mobile-${group.key}`} className="space-y-2.5">
               <div
                 onClick={() => toggleGroupCollapse(group.key)}
-                className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl apple-card active:scale-[0.99] cursor-pointer select-none transition-all"
+                className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl active:scale-[0.99] cursor-pointer select-none transition-all ${
+                  isCollapsed
+                    ? "bg-[var(--surface)] shadow-[var(--shadow-xs)]"
+                    : "brand-ambient-card"
+                }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
@@ -665,20 +636,23 @@ export function WatchedTimelineView({
                     const itemDateStr = getItemDateString(item);
                     const firstOtt = item.watched_platform || (item.platforms || [])[0];
 
+                    const typeLabel =
+                      isGaming || item.media_type === "game"
+                        ? "Game"
+                        : isAnime
+                        ? "Anime"
+                        : isTv
+                        ? "Series"
+                        : "Movie";
+
                     return (
                       <div
                         key={`mobile-item-${item.id}`}
                         id={`timeline-card-mobile-${item.id}`}
                         onClick={() => onItemClick(item)}
-                        className="group apple-card-interactive rounded-2xl p-2.5 flex items-center gap-2.5 cursor-pointer relative"
+                        className="group rounded-[18px] p-3 flex items-center gap-3 cursor-pointer relative bg-[var(--surface)] shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)] transition-all duration-200"
                       >
-                        <div
-                          className="w-13 aspect-[2/3] rounded-xl overflow-hidden shrink-0 border relative"
-                          style={{
-                            backgroundColor: "var(--surface2)",
-                            borderColor: "var(--hairline)",
-                          }}
-                        >
+                        <div className="w-[54px] aspect-[2/3] rounded-[10px] overflow-hidden shrink-0 bg-[var(--surface2)] shadow-[0_2px_6px_rgba(0,0,0,0.08)] relative">
                           <img
                             src={poster || FALLBACK_POSTER}
                             alt={item.title}
@@ -687,115 +661,96 @@ export function WatchedTimelineView({
                           />
                         </div>
 
-                        <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch py-0.5 gap-1.5">
-                          <div className="flex items-start justify-between gap-1.5">
-                            <h4
-                              className="font-semibold text-xs truncate leading-tight"
-                              style={{ color: "var(--text)" }}
-                              title={item.title}
-                            >
-                              {item.title}
-                            </h4>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRateClick(item, item.rating || 5);
-                              }}
-                              className="inline-flex items-center gap-1 h-[22px] px-2 rounded-full text-[11px] font-semibold cursor-pointer shrink-0 tabular-nums active:scale-95 transition-all"
-                              style={{
-                                backgroundColor: "var(--brand-soft)",
-                                color: "var(--brand-text)",
-                              }}
-                            >
-                              <Star className="w-2.5 h-2.5" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
-                              <span>{item.rating ? item.rating : "Rate"}</span>
-                            </button>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 text-xs flex-wrap">
-                            {isGaming || item.media_type === "game" ? (
-                              <span
-                                className="inline-flex items-center gap-1 h-[18px] text-[9.5px] font-medium px-2 rounded-full shrink-0 leading-none"
-                                style={{
-                                  backgroundColor: "var(--brand-soft)",
-                                  color: "var(--brand-text)",
-                                }}
+                        <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch py-0.5">
+                          <div className="space-y-0.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <h4
+                                className="font-semibold text-[14px] tracking-[-0.015em] truncate leading-snug text-[var(--text)]"
+                                title={item.title}
                               >
-                                <Gamepad2 className="w-2.5 h-2.5" />
-                                <span>Game</span>
-                              </span>
-                            ) : isAnime ? (
-                              <span className="inline-flex items-center gap-1 h-[18px] text-[9.5px] font-medium px-2 rounded-full bg-purple-500/[0.10] dark:bg-purple-400/[0.13] text-purple-700 dark:text-purple-300 shrink-0 leading-none">
-                                <Sparkles className="w-2.5 h-2.5" />
-                                <span>Anime</span>
-                              </span>
-                            ) : isTv ? (
-                              <span className="inline-flex items-center gap-1 h-[18px] text-[9.5px] font-medium px-2 rounded-full bg-sky-500/[0.10] dark:bg-sky-400/[0.13] text-sky-700 dark:text-sky-300 shrink-0 leading-none">
-                                <Tv className="w-2.5 h-2.5" />
-                                <span>Series</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 h-[19px] text-[9.5px] font-semibold px-2 rounded-full bg-amber-500/[0.14] dark:bg-amber-400/[0.20] ring-1 ring-inset ring-amber-600/22 dark:ring-amber-400/28 text-amber-800 dark:text-amber-200 shrink-0 leading-none">
-                                <Film className="w-2.5 h-2.5" />
-                                <span>Movie</span>
-                              </span>
-                            )}
+                                {item.title}
+                              </h4>
 
-                            {item.release_year && (
-                              <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--text-3)" }}>
-                                {item.release_year}
-                              </span>
-                            )}
-
-                            {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
-                              <span className="text-[10.5px] font-medium tabular-nums" style={{ color: "var(--text-2)" }}>
-                                {item.hours_played}h
-                              </span>
-                            )}
-
-                            {firstOtt && <OttBadge platform={firstOtt} size="xs" />}
-
-                            {isTv && (
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onOpenTvDrawer(item);
+                                  onRateClick(item, item.rating || 5);
                                 }}
-                                className="inline-flex items-center gap-1 h-[18px] text-[9.5px] px-2 rounded-full font-medium shrink-0 cursor-pointer tabular-nums leading-none"
+                                className="inline-flex items-center gap-1 h-[22px] px-1.5 -mr-1.5 rounded-lg text-[13px] font-semibold cursor-pointer shrink-0 tabular-nums active:scale-95 transition-colors hover:bg-[var(--brand-soft)]"
                                 style={{
-                                  backgroundColor: "var(--surface2)",
-                                  color: "var(--text)",
+                                  color: item.rating ? "var(--text)" : "var(--text-3)",
                                 }}
+                                title="Click to edit rating"
                               >
-                                <Tv className="w-2.5 h-2.5" style={{ color: "var(--brand-text)" }} />
-                                <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""}</span>
+                                <Star
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={
+                                    item.rating
+                                      ? { fill: "var(--brand)", color: "var(--brand)" }
+                                      : { color: "var(--text-3)" }
+                                  }
+                                />
+                                <span>{item.rating ? item.rating : "Rate"}</span>
                               </button>
-                            )}
+                            </div>
+
+                            {/* Minimal unboxed metadata line */}
+                            <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-3)] min-w-0 truncate">
+                              <span className="shrink-0">{typeLabel}</span>
+                              {item.release_year && (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="tabular-nums shrink-0">{item.release_year}</span>
+                                </>
+                              )}
+                              {firstOtt && (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="font-medium text-[var(--text-2)] truncate">
+                                    {firstOtt}
+                                  </span>
+                                </>
+                              )}
+                              {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="tabular-nums shrink-0">{item.hours_played}h</span>
+                                </>
+                              )}
+                            </div>
                           </div>
 
                           <div
-                            className="flex items-center justify-between gap-1.5 pt-1"
+                            className="flex items-center justify-between gap-2 pt-1.5"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <DatePickerPopover
-                              value={item.watched_date || itemDateStr}
-                              onChange={(newDate) => onUpdateWatchedDate(item, newDate)}
-                              compact={true}
-                              appMode={appMode}
-                            />
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <DatePickerPopover
+                                value={item.watched_date || itemDateStr}
+                                onChange={(newDate) => onUpdateWatchedDate(item, newDate)}
+                                compact={true}
+                                appMode={appMode}
+                              />
+
+                              {isTv && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenTvDrawer(item)}
+                                  className="inline-flex items-center gap-1 h-[26px] px-1.5 rounded-lg text-[12px] font-medium text-[var(--text-2)] hover:bg-[var(--surface2)] transition-colors cursor-pointer tabular-nums shrink-0"
+                                >
+                                  <ListOrdered className="w-3.5 h-3.5 text-[var(--text-3)]" />
+                                  <span>{watchedEpCount}{totalEpCount ? `/${totalEpCount}` : ""}</span>
+                                </button>
+                              )}
+                            </div>
 
                             <button
                               type="button"
                               onClick={() => onDeleteClick(item.id)}
-                              className="w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-rose-500/12 hover:text-rose-500"
-                              style={{
-                                backgroundColor: "var(--surface2)",
-                                color: "var(--text-3)",
-                              }}
+                              className="w-7 h-7 -mr-1 rounded-full flex items-center justify-center transition-colors cursor-pointer text-[var(--text-3)]/55 hover:bg-rose-500/12 hover:text-rose-500 active:scale-95"
                               title="Delete"
+                              aria-label="Delete"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

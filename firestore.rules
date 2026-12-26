@@ -1,0 +1,281 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && ('email_verified' in request.auth.token) && request.auth.token.email_verified == true;
+    }
+
+    function authEmail() {
+      return ('email' in request.auth.token && request.auth.token.email is string) ? request.auth.token.email : '';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isNullableNumber(val, minVal, maxVal) {
+      return val == null || (val is number && val >= minVal && val <= maxVal);
+    }
+
+    function isStringList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || (val[0] is string && val[0].size() <= 120));
+    }
+
+    // --- Entity Validators (synchronized with firebase-blueprint.json) ---
+    function isValidUserProfile(data, userId) {
+      return data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 2048
+        && data.theme is string && data.theme in ['light', 'dark', 'system']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchlistItem(data, userId, itemId) {
+      return data.id is string
+        && data.id == itemId
+        && data.id.size() <= 128
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId is string
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.userId.size() <= 128
+        && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.tmdb_id is number
+        && data.title is string && data.title.size() <= 300
+        && isStringList(data.genres, 20)
+        && isStringList(data.platforms, 25)
+        && data.watched is bool
+        && data.created_at is string && data.created_at.size() <= 64
+        && data.updatedAt is timestamp
+        && (!('poster_path' in data) || isNullableString(data.poster_path, 1000))
+        && (!('release_year' in data) || isNullableString(data.release_year, 16))
+        && (!('media_type' in data) || (data.media_type is string && data.media_type in ['movie', 'tv', 'game', 'anime']))
+        && (!('priority' in data) || (data.priority is string && data.priority in ['must_watch', 'very_interested', 'wanna_see', 'maybe_later']))
+        && (!('watched_date' in data) || isNullableString(data.watched_date, 40))
+        && (!('watched_source' in data) || isNullableString(data.watched_source, 40))
+        && (!('watched_platform' in data) || isNullableString(data.watched_platform, 120))
+        && (!('rating' in data) || isNullableNumber(data.rating, 0, 5))
+        && (!('metacritic' in data) || isNullableNumber(data.metacritic, 0, 100))
+        && (!('play_status' in data) || data.play_status == null || (data.play_status is string && data.play_status in ['backlog', 'playing', 'beaten', 'dropped']))
+        && (!('hours_played' in data) || isNullableNumber(data.hours_played, 0, 100000))
+        && (!('playtime_hours' in data) || isNullableNumber(data.playtime_hours, 0, 100000));
+    }
+
+    function isValidTvProgress(data, userId, tmdbId) {
+      return data.userId is string
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.userId.size() <= 128
+        && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.tmdbId is number
+        && string(data.tmdbId) == tmdbId
+        && isStringList(data.watchedEpisodes, 3000)
+        && data.lastUpdated is timestamp
+        && (!('totalEpisodes' in data) || isNullableNumber(data.totalEpisodes, 0, 10000))
+        && (!('seasonRatings' in data) || data.seasonRatings == null || (data.seasonRatings is map && data.seasonRatings.size() <= 200));
+    }
+
+    function isValidCollection(data, userId, collectionId) {
+      return data.id is string
+        && data.id == collectionId
+        && data.id.size() <= 128
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId is string
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.userId.size() <= 128
+        && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() <= 120
+        && isStringList(data.movie_ids, 1000)
+        && data.created_at is string && data.created_at.size() <= 64
+        && data.updatedAt is timestamp
+        && (!('description' in data) || isNullableString(data.description, 500))
+        && (!('updated_at' in data) || isNullableString(data.updated_at, 64))
+        && (!('is_custom' in data) || data.is_custom is bool)
+        && (!('cover_poster' in data) || isNullableString(data.cover_poster, 1000));
+    }
+
+    // --- /users/{userId} (PII: owner-only read/write, no list) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && incoming().keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'theme', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'theme', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == authEmail()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt)
+        && (!('email' in existing()) || incoming().email == existing().email || incoming().email == authEmail())
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update theme preference
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'updatedAt']) ||
+          // Action: Sync profile display fields
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt']) ||
+          // Action: Sync profile & theme together
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'theme', 'updatedAt']) ||
+          // Action: Backfill missing/legacy profile fields (owner-only, cannot mutate valid uid/createdAt)
+          (
+            (
+              !('uid' in existing())
+              || !('email' in existing())
+              || !('displayName' in existing())
+              || !('photoURL' in existing())
+              || !(existing().photoURL is string)
+              || !('theme' in existing())
+              || !(existing().theme in ['light', 'dark', 'system'])
+              || !('createdAt' in existing())
+              || !(existing().createdAt is timestamp)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'theme', 'createdAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // --- /users/{userId}/watchlist/{itemId} ---
+      match /watchlist/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && incoming().keys().hasAll(['id', 'userId', 'tmdb_id', 'title', 'genres', 'platforms', 'watched', 'created_at', 'updatedAt'])
+          && incoming().keys().hasOnly([
+            'id', 'userId', 'tmdb_id', 'title', 'poster_path', 'release_year', 'media_type',
+            'genres', 'platforms', 'priority', 'watched', 'watched_date', 'watched_source',
+            'watched_platform', 'rating', 'created_at', 'metacritic', 'play_status',
+            'hours_played', 'playtime_hours', 'updatedAt'
+          ])
+          && isValidWatchlistItem(incoming(), userId, itemId)
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWatchlistItem(incoming(), userId, itemId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().created_at == existing().created_at
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tmdb_id', 'title', 'poster_path', 'release_year', 'media_type',
+            'genres', 'platforms', 'priority', 'watched', 'watched_date', 'watched_source',
+            'watched_platform', 'rating', 'metacritic', 'play_status',
+            'hours_played', 'playtime_hours', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      }
+
+      // --- /users/{userId}/tv_progress/{tmdbId} ---
+      match /tv_progress/{tmdbId} {
+        allow get: if isValidId(userId) && isValidId(tmdbId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tmdbId)
+          && incoming().keys().hasAll(['userId', 'tmdbId', 'watchedEpisodes', 'lastUpdated'])
+          && incoming().keys().hasOnly(['userId', 'tmdbId', 'watchedEpisodes', 'totalEpisodes', 'seasonRatings', 'lastUpdated'])
+          && isValidTvProgress(incoming(), userId, tmdbId)
+          && incoming().lastUpdated == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tmdbId)
+          && isValidTvProgress(incoming(), userId, tmdbId)
+          && incoming().userId == existing().userId
+          && incoming().tmdbId == existing().tmdbId
+          && incoming().lastUpdated == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['watchedEpisodes', 'totalEpisodes', 'seasonRatings', 'lastUpdated'])
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(tmdbId) && isOwner(userId);
+      }
+
+      // --- /users/{userId}/collections/{collectionId} ---
+      match /collections/{collectionId} {
+        allow get: if isValidId(userId) && isValidId(collectionId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(collectionId)
+          && incoming().keys().hasAll(['id', 'userId', 'name', 'movie_ids', 'created_at', 'updatedAt'])
+          && incoming().keys().hasOnly([
+            'id', 'userId', 'name', 'description', 'movie_ids', 'created_at',
+            'updated_at', 'is_custom', 'cover_poster', 'updatedAt'
+          ])
+          && isValidCollection(incoming(), userId, collectionId)
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(collectionId)
+          && isValidCollection(incoming(), userId, collectionId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().created_at == existing().created_at
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'movie_ids', 'updated_at', 'is_custom', 'cover_poster', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(collectionId) && isOwner(userId);
+      }
+    }
+  }
+}

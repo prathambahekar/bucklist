@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   X,
   Tv,
-  Circle,
   Loader2,
   Check,
   Star,
@@ -27,6 +26,7 @@ import {
   updateSeriesSeasonRating,
 } from "../lib/storage";
 import { StarRating } from "./StarRating";
+import { OttBadge } from "./OttBadge";
 import type {
   WatchlistMovie,
   SearchResult,
@@ -316,44 +316,30 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
   return (
     <div
       id="episode-drawer-backdrop"
-      className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[60] flex flex-col justify-end sm:justify-center items-center sm:p-4 transition-all duration-200"
+      className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-md z-[60] flex flex-col justify-end sm:justify-center items-center sm:p-4 transition-all duration-200"
       onClick={onClose}
     >
       <div
         id="episode-bottom-drawer"
-        className="w-full max-w-3xl lg:max-w-4xl h-[100dvh] sm:h-[90vh] max-h-[100dvh] sm:max-h-[90vh] border-t sm:border rounded-t-[28px] sm:rounded-3xl flex flex-col overflow-hidden relative animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200"
-        style={{
-          backgroundColor: "var(--bg)",
-          borderColor: "var(--border)",
-          boxShadow: "var(--shadow-lg)",
-        }}
+        className="w-full max-w-3xl lg:max-w-4xl h-[96dvh] sm:h-[88vh] max-h-[96dvh] sm:max-h-[88vh] rounded-t-[30px] sm:rounded-[30px] flex flex-col overflow-hidden relative animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200 apple-sheet border-t sm:border border-[var(--border)]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header Banner */}
-        <div
-          className="relative shrink-0 apple-glass"
-        >
-          <div className="pt-2.5 pb-1 flex justify-center relative z-10 sm:hidden">
-            <div className="w-10 h-1 rounded-full" style={{ backgroundColor: "var(--surface3)" }} />
+        {/* Header with soft directional ambient wash */}
+        <div className="relative shrink-0 brand-ambient-header">
+          <div className="pt-2.5 pb-1 flex justify-center sm:hidden">
+            <div className="w-10 h-1 rounded-full bg-[var(--surface3)]" />
           </div>
 
-          <div className="relative z-10 px-4 sm:px-6 pt-2 sm:pt-4 pb-3.5">
-            <div className="flex items-start justify-between gap-3 mb-2.5">
+          <div className="px-5 sm:px-6 pt-2 sm:pt-5 pb-4">
+            <div className="flex items-center justify-between gap-3 mb-3.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-lg border"
-                  style={{
-                    backgroundColor: "var(--brand-soft)",
-                    color: "var(--brand-text)",
-                    borderColor: "var(--brand-border)",
-                  }}
-                >
-                  <Tv className="w-3.5 h-3.5" />
+                <span className="inline-flex items-center gap-1.5 h-[24px] px-2.5 rounded-full text-[11px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-text)]">
+                  <Tv className="w-3 h-3" />
                   <span>TV Series</span>
                 </span>
                 {details && (
-                  <span className="text-xs font-medium tabular-nums" style={{ color: "var(--text-3)" }}>
-                    {regularSeasons.length} Seasons • {totalEpisodesCount} Episodes
+                  <span className="text-xs font-medium text-[var(--text-3)] tabular-nums">
+                    {regularSeasons.length} Seasons · {totalEpisodesCount} Ep
                   </span>
                 )}
               </div>
@@ -362,80 +348,56 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                 id="close-episode-drawer-btn"
                 type="button"
                 onClick={onClose}
-                className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer"
-                style={{ backgroundColor: "var(--surface2)", color: "var(--text-2)" }}
+                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)]/90 hover:bg-[var(--surface3)] text-[var(--text-2)] transition-colors cursor-pointer active:scale-95"
                 title="Close drawer"
+                aria-label="Close drawer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex gap-3.5 sm:gap-4 items-center">
+            <div className="flex gap-4 items-center">
               <img
                 src={getPosterUrl(movie.poster_path) || FALLBACK_POSTER}
                 alt={movie.title}
-                className="w-14 h-20 sm:w-16 sm:h-24 object-cover rounded-xl shrink-0 border"
-                style={{
-                  backgroundColor: "var(--surface2)",
-                  borderColor: "var(--border)",
-                }}
+                className="w-15 h-22 sm:w-18 sm:h-26 object-cover rounded-2xl shrink-0 bg-[var(--surface2)] shadow-[var(--shadow)]"
                 referrerPolicy="no-referrer"
               />
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base sm:text-lg font-bold truncate" style={{ color: "var(--text)" }}>
+                  <h2 className="text-lg sm:text-xl font-bold tracking-[-0.02em] text-[var(--text)] truncate">
                     {movie.title}
                   </h2>
                   {autoOverallRating !== null && (
-                    <span
-                      className="text-xs font-bold border px-2 py-0.5 rounded-md shrink-0 flex items-center gap-1 tabular-nums"
-                      style={{
-                        backgroundColor: "var(--brand-soft)",
-                        color: "var(--brand-text)",
-                        borderColor: "var(--brand-border)",
-                      }}
-                    >
-                      <Star className="w-3 h-3" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+                    <span className="inline-flex items-center gap-1 h-[24px] px-2.5 rounded-full text-xs font-bold shrink-0 tabular-nums bg-[var(--brand-soft)] text-[var(--brand-text)]">
+                      <Star className="w-3 h-3 fill-[var(--brand)] text-[var(--brand)]" />
                       <span>{autoOverallRating}</span>
                     </span>
                   )}
                 </div>
 
                 {movie.platforms && movie.platforms.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {movie.platforms.map((p) => (
-                      <span
-                        key={p}
-                        className="text-[10px] font-semibold border px-1.5 py-0.5 rounded-md"
-                        style={{
-                          backgroundColor: "var(--surface2)",
-                          color: "var(--text-2)",
-                          borderColor: "var(--hairline)",
-                        }}
-                      >
-                        {p}
-                      </span>
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {movie.platforms.slice(0, 3).map((p) => (
+                      <OttBadge key={p} platform={p} size="xs" />
                     ))}
                   </div>
                 )}
 
-                <div className="mt-2.5">
-                  <div className="flex justify-between items-center text-xs mb-1" style={{ color: "var(--text-3)" }}>
-                    <span className="tabular-nums">
-                      <strong className="font-semibold" style={{ color: "var(--text)" }}>
+                <div className="mt-3">
+                  <div className="flex justify-between items-center text-xs mb-1.5">
+                    <span className="text-[var(--text-3)] tabular-nums">
+                      <strong className="font-semibold text-[var(--text)]">
                         {totalWatchedCount}
                       </strong>{" "}
-                      / {totalEpisodesCount} Watched
+                      / {totalEpisodesCount} watched
                     </span>
-                    <span className="font-semibold tabular-nums" style={{ color: "var(--text)" }}>
+                    <span className="font-semibold text-[var(--text)] tabular-nums">
                       {progressPercentage}%
                     </span>
                   </div>
-                  <div
-                    className="w-full h-2 rounded-full overflow-hidden"
-                    style={{ backgroundColor: "var(--surface2)" }}
-                  >
+                  <div className="w-full h-2 rounded-full overflow-hidden bg-[var(--surface2)]">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
@@ -448,30 +410,20 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 mt-3 pt-1">
+            <div className="flex items-center justify-between gap-2 mt-4">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handleMarkAllEpisodes}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--surface)",
-                    borderColor: "var(--border)",
-                    color: "var(--text)",
-                  }}
+                  className="inline-flex items-center gap-1.5 h-[34px] px-3.5 rounded-full text-xs font-semibold bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)] transition-all cursor-pointer active:scale-95"
                 >
-                  <CheckCheck className="w-3.5 h-3.5" style={{ color: "var(--brand-text)" }} />
+                  <CheckCheck className="w-3.5 h-3.5 text-[var(--brand-text)]" />
                   <span>Mark All</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleResetAllEpisodes}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--surface)",
-                    borderColor: "var(--border)",
-                    color: "var(--text-3)",
-                  }}
+                  className="inline-flex items-center gap-1.5 h-[34px] px-3.5 rounded-full text-xs font-medium bg-[var(--surface2)]/80 hover:bg-[var(--surface2)] text-[var(--text-2)] transition-all cursor-pointer active:scale-95"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset</span>
@@ -479,7 +431,7 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
               </div>
 
               {progressPercentage === 100 && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/12 px-2.5 py-1 rounded-lg border border-emerald-500/25">
+                <span className="inline-flex items-center gap-1 h-[28px] px-3 rounded-full text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/[0.14]">
                   <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                   <span>Completed</span>
                 </span>
@@ -490,16 +442,18 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
 
         {/* Season Selector */}
         {loadingDetails ? (
-          <div className="flex flex-col items-center justify-center py-16 gap-2.5" style={{ color: "var(--brand-text)" }}>
+          <div className="flex flex-col items-center justify-center py-20 gap-2.5 text-[var(--brand-text)]">
             <Loader2 className="w-7 h-7 animate-spin" />
-            <span className="text-xs" style={{ color: "var(--text-3)" }}>
+            <span className="text-xs text-[var(--text-3)]">
               Loading series seasons...
             </span>
           </div>
         ) : loadError ? (
-          <div className="p-8 text-center flex flex-col items-center justify-center">
-            <Film className="w-9 h-9 mb-2.5" style={{ color: "var(--text-3)" }} />
-            <p className="text-xs mb-3 max-w-sm" style={{ color: "var(--text-3)" }}>
+          <div className="p-10 text-center flex flex-col items-center justify-center">
+            <div className="w-12 h-12 rounded-2xl bg-[var(--surface2)] flex items-center justify-center mb-3 text-[var(--text-3)]">
+              <Film className="w-6 h-6" />
+            </div>
+            <p className="text-xs text-[var(--text-3)] mb-4 max-w-sm leading-relaxed">
               {loadError}
             </p>
             <button
@@ -519,24 +473,14 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                   })
                   .finally(() => setLoadingDetails(false));
               }}
-              className="px-4 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer"
-              style={{
-                backgroundColor: "var(--surface)",
-                borderColor: "var(--border)",
-                color: "var(--text)",
-              }}
+              className="h-[36px] px-5 rounded-full text-xs font-semibold bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)] transition-all cursor-pointer active:scale-95"
             >
-              Retry Loading
+              Retry
             </button>
           </div>
         ) : (
-          <div
-            className="px-4 sm:px-6 py-2.5 shrink-0 space-y-2.5"
-            style={{
-              backgroundColor: "var(--surface)",
-            }}
-          >
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none">
+          <div className="px-5 sm:px-6 pt-1 pb-3 shrink-0 space-y-3">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {regularSeasons.map((season) => {
                 const isActive = season.season_number === selectedSeasonNumber;
                 const stat = getSeasonProgress(season);
@@ -547,35 +491,25 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                     id={`season-tab-${season.season_number}`}
                     type="button"
                     onClick={() => setSelectedSeasonNumber(season.season_number)}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border flex items-center gap-1.5 shrink-0 cursor-pointer"
-                    style={
+                    className={`h-[34px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-95 ${
                       isActive
-                        ? {
-                            backgroundColor: "var(--brand)",
-                            color: "var(--brand-fg)",
-                            borderColor: "var(--brand)",
-                          }
-                        : {
-                            backgroundColor: "var(--surface2)",
-                            color: stat.isAll ? "var(--text)" : "var(--text-2)",
-                            borderColor: "var(--hairline)",
-                          }
-                    }
+                        ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_3px_12px_var(--brand-shadow)]"
+                        : "bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
+                    }`}
                   >
                     <span>{season.name || `Season ${season.season_number}`}</span>
                     <span
-                      className="text-[10px] px-1.5 py-0.5 rounded font-semibold tabular-nums"
-                      style={
+                      className={`text-[10.5px] px-1.5 py-0.5 rounded-full font-semibold tabular-nums leading-none ${
                         isActive
-                          ? { backgroundColor: "rgba(0,0,0,0.14)", color: "var(--brand-fg)" }
-                          : { backgroundColor: "var(--surface)", color: "var(--text-3)" }
-                      }
+                          ? "bg-black/15 text-[var(--brand-fg)]"
+                          : "bg-[var(--surface2)] text-[var(--text-3)]"
+                      }`}
                     >
                       {stat.count}/{season.episode_count}
                     </span>
                     {sRating ? (
                       <span
-                        className="text-[10px] font-bold tabular-nums"
+                        className="text-[10.5px] font-bold tabular-nums"
                         style={{ color: isActive ? "var(--brand-fg)" : "var(--brand-text)" }}
                       >
                         ★{sRating}
@@ -587,46 +521,27 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
             </div>
 
             {currentSeasonMeta && (
-              <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs" style={{ color: "var(--text-3)" }}>
-                    Rate:
-                  </span>
-                  <div
-                    className="flex items-center gap-1 border px-2.5 py-1 rounded-xl"
-                    style={{
-                      backgroundColor: "var(--bg)",
-                      borderColor: "var(--hairline)",
-                    }}
-                  >
-                    <StarRating
-                      value={seasonRatings[selectedSeasonNumber] || 0}
-                      onChange={(val) => handleRateSeason(selectedSeasonNumber, val)}
-                      size="sm"
-                      allowHalf={true}
-                      showValueText={true}
-                    />
-                  </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-2 h-[34px] px-3.5 rounded-full bg-[var(--surface)] shadow-[var(--shadow-xs)]">
+                  <span className="text-xs font-medium text-[var(--text-3)]">Rate</span>
+                  <StarRating
+                    value={seasonRatings[selectedSeasonNumber] || 0}
+                    onChange={(val) => handleRateSeason(selectedSeasonNumber, val)}
+                    size="sm"
+                    allowHalf={true}
+                    showValueText={true}
+                  />
                 </div>
 
                 <button
                   id="season-mark-all-btn"
                   type="button"
                   onClick={() => handleToggleSeason(currentSeasonMeta)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer"
-                  style={
+                  className={`inline-flex items-center gap-1.5 h-[34px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
                     currentSeasonProgress.isAll
-                      ? {
-                          backgroundColor: "var(--brand-soft)",
-                          borderColor: "var(--brand-border)",
-                          color: "var(--brand-text)",
-                        }
-                      : {
-                          backgroundColor: "var(--surface2)",
-                          borderColor: "var(--hairline)",
-                          color: "var(--text)",
-                        }
-                  }
+                      ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                      : "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)]"
+                  }`}
                 >
                   <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                   <span>{currentSeasonProgress.isAll ? `S${selectedSeasonNumber} Watched` : `Mark S${selectedSeasonNumber}`}</span>
@@ -637,16 +552,19 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
         )}
 
         {/* Episodes List */}
-        <div id="episodes-container" className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+        <div
+          id="episodes-container"
+          className="flex-1 overflow-y-auto px-4 sm:px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-2.5"
+        >
           {loadingEpisodes ? (
-            <div className="flex flex-col items-center justify-center py-20 gap-2.5" style={{ color: "var(--brand-text)" }}>
+            <div className="flex flex-col items-center justify-center py-20 gap-2.5 text-[var(--brand-text)]">
               <Loader2 className="w-7 h-7 animate-spin" />
-              <p className="text-xs" style={{ color: "var(--text-3)" }}>
+              <p className="text-xs text-[var(--text-3)]">
                 Loading episodes for Season {selectedSeasonNumber}...
               </p>
             </div>
           ) : currentEpisodes.length === 0 && !loadError && !loadingDetails ? (
-            <div className="py-20 text-center text-xs" style={{ color: "var(--text-3)" }}>
+            <div className="py-20 text-center text-xs text-[var(--text-3)]">
               No episode details available for this season.
             </div>
           ) : (
@@ -660,21 +578,14 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                 <div
                   key={ep.id}
                   id={`episode-card-${epKey}`}
-                  className="group apple-card rounded-2xl p-3.5 sm:p-4 transition-all duration-200"
-                  style={
+                  className={`group rounded-2xl p-3 sm:p-3.5 transition-all duration-200 bg-[var(--surface)] ${
                     isWatched
-                      ? { borderColor: "var(--brand-border)" }
-                      : undefined
-                  }
+                      ? "ring-1 ring-inset ring-[var(--brand-border)] shadow-[var(--shadow-xs)]"
+                      : "shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)]"
+                  }`}
                 >
-                  <div className="flex gap-3.5 sm:gap-4 items-start">
-                    <div
-                      className="relative w-22 sm:w-28 h-16 sm:h-18 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center"
-                      style={{
-                        backgroundColor: "var(--surface2)",
-                        borderColor: "var(--hairline)",
-                      }}
-                    >
+                  <div className="flex gap-3.5 items-start">
+                    <div className="relative w-22 sm:w-28 aspect-[16/10] rounded-xl overflow-hidden shrink-0 bg-[var(--surface2)] flex items-center justify-center">
                       {stillUrl ? (
                         <img
                           src={stillUrl}
@@ -683,34 +594,34 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                           referrerPolicy="no-referrer"
                         />
                       ) : (
-                        <Film className="w-6 h-6" style={{ color: "var(--text-3)" }} />
+                        <Film className="w-5 h-5 text-[var(--text-3)]" />
                       )}
-                      <span className="absolute bottom-1 left-1 bg-black/75 backdrop-blur-xs text-[10px] font-bold text-white px-1.5 py-0.5 rounded-md tabular-nums">
+                      <span className="absolute bottom-1.5 left-1.5 bg-black/68 backdrop-blur-md text-[10px] font-semibold text-white px-2 py-0.5 rounded-full tabular-nums leading-none">
                         E{ep.episode_number}
                       </span>
                     </div>
 
                     <div className="flex-1 min-w-0">
-                      <h4 className="text-sm sm:text-base font-bold leading-tight line-clamp-1" style={{ color: "var(--text)" }}>
+                      <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--text)] leading-snug line-clamp-1">
                         {ep.name || `Episode ${ep.episode_number}`}
                       </h4>
 
-                      <div className="flex items-center gap-2.5 mt-1 text-xs font-medium flex-wrap" style={{ color: "var(--text-3)" }}>
+                      <div className="flex items-center gap-2 mt-1 text-[11px] font-medium text-[var(--text-3)] flex-wrap">
                         {ep.air_date && (
-                          <span className="flex items-center gap-1 tabular-nums">
-                            <Calendar className="w-3.5 h-3.5" />
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Calendar className="w-3 h-3" />
                             {ep.air_date}
                           </span>
                         )}
                         {ep.runtime && ep.runtime > 0 && (
-                          <span className="flex items-center gap-1 tabular-nums">
-                            <Clock className="w-3.5 h-3.5" />
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="w-3 h-3" />
                             {ep.runtime}m
                           </span>
                         )}
                         {ep.vote_average > 0 && (
-                          <span className="flex items-center gap-1 font-bold tabular-nums" style={{ color: "var(--brand-text)" }}>
-                            <Star className="w-3 h-3" style={{ fill: "var(--brand)", color: "var(--brand)" }} />
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--brand-text)] tabular-nums">
+                            <Star className="w-3 h-3 fill-[var(--brand)] text-[var(--brand)]" />
                             {ep.vote_average.toFixed(1)}
                           </span>
                         )}
@@ -719,10 +630,9 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                       {ep.overview && (
                         <div className="mt-1.5">
                           <p
-                            className={`text-xs leading-relaxed transition-all ${
+                            className={`text-xs leading-relaxed text-[var(--text-2)] ${
                               isExpanded ? "" : "line-clamp-2"
                             }`}
-                            style={{ color: "var(--text-2)" }}
                           >
                             {ep.overview}
                           </p>
@@ -730,17 +640,16 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                             <button
                               type="button"
                               onClick={() => setExpandedEpisodeId(isExpanded ? null : ep.id)}
-                              className="text-[11px] font-semibold mt-1 inline-flex items-center gap-1 cursor-pointer"
-                              style={{ color: "var(--brand-text)" }}
+                              className="text-[11px] font-semibold mt-1 inline-flex items-center gap-0.5 text-[var(--brand-text)] cursor-pointer hover:opacity-80"
                             >
                               {isExpanded ? (
                                 <>
-                                  <span>Show less</span>
+                                  <span>Less</span>
                                   <ChevronUp className="w-3 h-3" />
                                 </>
                               ) : (
                                 <>
-                                  <span>Read more</span>
+                                  <span>More</span>
                                   <ChevronDown className="w-3 h-3" />
                                 </>
                               )}
@@ -750,44 +659,27 @@ export const EpisodeDrawer: React.FC<EpisodeDrawerProps> = ({
                       )}
                     </div>
 
-                    <div className="shrink-0 flex flex-col items-end gap-1.5">
+                    <div className="shrink-0 flex flex-col items-end gap-1.5 pt-0.5">
                       <button
                         id={`check-episode-${epKey}`}
                         type="button"
                         onClick={() => handleToggleEpisode(selectedSeasonNumber, ep.episode_number)}
-                        className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border transition-all cursor-pointer active:scale-95"
-                        style={
+                        className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-90 ${
                           isWatched
-                            ? {
-                                backgroundColor: "var(--brand)",
-                                color: "var(--brand-fg)",
-                                borderColor: "var(--brand)",
-                              }
-                            : {
-                                backgroundColor: "var(--surface2)",
-                                color: "var(--text-3)",
-                                borderColor: "var(--hairline)",
-                              }
-                        }
+                            ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_10px_var(--brand-shadow)]"
+                            : "bg-[var(--surface2)] text-[var(--text-3)] hover:text-[var(--text)] hover:bg-[var(--surface3)]"
+                        }`}
                         title={isWatched ? "Mark unwatched" : "Mark watched"}
+                        aria-label={isWatched ? "Mark unwatched" : "Mark watched"}
                       >
-                        {isWatched ? (
-                          <Check className="w-5 h-5 stroke-[3]" />
-                        ) : (
-                          <Circle className="w-5 h-5 stroke-[1.5]" />
-                        )}
+                        <Check className={`w-4 h-4 ${isWatched ? "stroke-[3]" : "stroke-[2] opacity-45"}`} />
                       </button>
 
                       {!isWatched && ep.episode_number > 1 && (
                         <button
                           type="button"
                           onClick={() => handleMarkUpToEpisode(selectedSeasonNumber, ep.episode_number)}
-                          className="text-[10px] font-medium border px-2 py-0.5 rounded-md transition-colors whitespace-nowrap cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--surface2)",
-                            borderColor: "var(--hairline)",
-                            color: "var(--text-2)",
-                          }}
+                          className="h-[22px] px-2 rounded-full text-[10px] font-medium bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text-2)] transition-colors whitespace-nowrap cursor-pointer tabular-nums"
                           title={`Mark episodes 1 through ${ep.episode_number} as watched`}
                         >
                           Up to E{ep.episode_number}

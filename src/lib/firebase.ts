@@ -19,6 +19,9 @@ import {
   onSnapshot,
   writeBatch,
   serverTimestamp,
+  query,
+  where,
+  limit,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
@@ -90,9 +93,10 @@ export async function testFirestoreConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.warn("[Firebase] Client is offline or database initializing.");
+      console.error("[Firebase] Please check your Firebase configuration (client offline).");
+      return false;
     }
-    return false;
+    return true;
   }
 }
 
@@ -127,4 +131,7 @@ export {
   onSnapshot,
   writeBatch,
   serverTimestamp,
+  query,
+  where,
+  limit,
 } from "firebase/firestore";

@@ -16,6 +16,9 @@ import {
   Mail,
   ChevronRight,
   LogIn,
+  Layers,
+  User as UserIcon,
+  Bookmark,
 } from "lucide-react";
 import { getPosterUrl } from "../lib/api";
 import {
@@ -119,6 +122,16 @@ function formatMediaTypeLabel(type?: string): string {
   if (type === "anime") return "Anime";
   if (type === "game") return "Game";
   return "Movie";
+}
+
+function formatDisplayName(name: string): string {
+  const clean = (name || "").trim();
+  if (!clean) return "Friend";
+  // Capitalize single-word lowercase handles (e.g. "percy" -> "Percy")
+  if (!clean.includes(" ") && clean === clean.toLowerCase()) {
+    return clean.charAt(0).toUpperCase() + clean.slice(1);
+  }
+  return clean;
 }
 
 function buildPosterFallback(isGaming: boolean): string {
@@ -350,23 +363,6 @@ export function BlendView({
     return map;
   }, [modePicks]);
 
-  const sharedGenres = useMemo(() => {
-    const myGenres = new Set<string>();
-    myToWatchItems.forEach((i) => i.genres?.forEach((g) => myGenres.add(g)));
-    const counts = new Map<string, number>();
-    friendToWatchItems.forEach((i) =>
-      i.genres?.forEach((g) => {
-        if (myGenres.has(g)) {
-          counts.set(g, (counts.get(g) || 0) + 1);
-        }
-      })
-    );
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([g]) => g);
-  }, [myToWatchItems, friendToWatchItems]);
-
   // Actions
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -546,7 +542,7 @@ export function BlendView({
     return (
       <div
         key={`${item.media_type}-${item.tmdb_id}`}
-        className="px-4 sm:px-5 py-3 flex items-center gap-3.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
+        className="px-3 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-3.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-colors"
       >
         <button
           type="button"
@@ -630,12 +626,6 @@ export function BlendView({
   if (!user) {
     return (
       <div id="blend-view" className="w-full max-w-3xl mx-auto py-1 sm:py-2 pb-28 animate-in fade-in duration-200">
-        <div className="mb-7 px-0.5">
-          <h2 className="text-[30px] sm:text-[34px] font-bold tracking-[-0.035em] leading-[1.1] text-[var(--text)]">
-            Blend
-          </h2>
-        </div>
-
         <div className="apple-inset-group rounded-[26px] px-6 py-12 sm:py-16 flex flex-col items-center text-center">
           <div className="flex items-center -space-x-3 mb-5">
             <div
@@ -689,12 +679,8 @@ export function BlendView({
 
   return (
     <div id="blend-view" className="w-full max-w-3xl mx-auto py-1 sm:py-2 pb-28 animate-in fade-in duration-200">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3 mb-6 px-0.5">
-        <h2 className="text-[30px] sm:text-[34px] font-bold tracking-[-0.035em] leading-[1.1] text-[var(--text)]">
-          Blend
-        </h2>
-
+      {/* Floating New Blend Action Button (icon-only on mobile) */}
+      {!showInviteModal && !pickedTonight && !confirmRemoveBlend && (
         <button
           id="blend-new-invite-btn"
           type="button"
@@ -702,13 +688,16 @@ export function BlendView({
             setInviteError(null);
             setShowInviteModal(true);
           }}
-          className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full text-[13px] font-semibold transition-all cursor-pointer active:scale-95 shrink-0"
-          style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 sm:bottom-6 sm:right-6 md:right-8 z-40 flex items-center justify-center gap-2 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] w-[52px] h-[52px] sm:w-auto sm:h-12 sm:px-5 rounded-full shadow-[0_8px_28px_var(--brand-shadow)] font-semibold text-sm tracking-tight cursor-pointer transition-all duration-200 hover:scale-[1.04] active:scale-95 group"
+          title="New Blend"
+          aria-label="New Blend"
         >
-          <Plus className="w-4 h-4 stroke-[2.4]" />
-          <span>New Blend</span>
+          <Plus className="w-5 h-5 stroke-[2.5] group-hover:rotate-90 transition-transform duration-200 shrink-0" />
+          <span className="font-semibold text-xs sm:text-sm hidden sm:inline whitespace-nowrap">
+            New Blend
+          </span>
         </button>
-      </div>
+      )}
 
       {/* Inline Toast */}
       {toast && (
@@ -745,11 +734,11 @@ export function BlendView({
           <h3 className="text-[13px] font-medium text-[var(--text-3)] px-4">
             Invites
           </h3>
-          <div className="apple-inset-group rounded-[22px] divide-y divide-[var(--hairline)] overflow-hidden">
+          <div className="apple-inset-group rounded-[22px] p-1.5 space-y-0.5 overflow-hidden">
             {incomingInvites.map((inv) => (
               <div
                 key={inv.id}
-                className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3"
+                className="px-3 sm:px-3.5 py-3 rounded-[16px] flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <Avatar src={inv.senderPhoto} name={inv.senderName || inv.senderEmail} size="md" />
@@ -797,11 +786,11 @@ export function BlendView({
           <h3 className="text-[13px] font-medium text-[var(--text-3)] px-4">
             Pending
           </h3>
-          <div className="apple-inset-group rounded-[22px] divide-y divide-[var(--hairline)] overflow-hidden">
+          <div className="apple-inset-group rounded-[22px] p-1.5 space-y-0.5 overflow-hidden">
             {sentInvites.map((inv) => (
               <div
                 key={inv.id}
-                className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3"
+                className="px-3 sm:px-3.5 py-3 rounded-[16px] flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <Avatar name={inv.recipientEmail} size="md" />
@@ -906,31 +895,18 @@ export function BlendView({
             </div>
           )}
 
-          {/* Active Blend Summary Card (Minimal, Solid OLED in Dark) */}
+          {/* Active Blend Summary Card (Minimal, No Split Lines) */}
           <div className="apple-inset-group rounded-[26px] p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">
                 <div className="flex items-center -space-x-3 shrink-0">
                   <Avatar src={user.photoURL} name={myDisplayName} size="lg" accent />
-                  <Avatar src={partner.photo} name={partner.name} size="lg" />
+                  <Avatar src={partner.photo} name={formatDisplayName(partner.name)} size="lg" />
                 </div>
 
-                <div className="min-w-0">
-                  <h3 className="text-[19px] sm:text-[21px] font-bold tracking-[-0.025em] text-[var(--text)] truncate leading-tight">
-                    You &amp; {partner.name}
-                  </h3>
-                  <p className="text-[13px] text-[var(--text-3)] mt-1 tabular-nums leading-snug">
-                    <span>{sharedMatches.length} in common</span>
-                    <span aria-hidden="true"> · </span>
-                    <span>{modePicks.filter((p) => !p.watched).length} together</span>
-                    {sharedGenres.length > 0 && (
-                      <>
-                        <span aria-hidden="true"> · </span>
-                        <span>{sharedGenres.join(", ")}</span>
-                      </>
-                    )}
-                  </p>
-                </div>
+                <h3 className="text-[19px] sm:text-[21px] font-bold tracking-[-0.025em] text-[var(--text)] truncate leading-tight">
+                  You &amp; {formatDisplayName(partner.name)}
+                </h3>
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
@@ -965,17 +941,35 @@ export function BlendView({
               </div>
             </div>
 
-            {/* Primary Action Row */}
-            <div className="mt-5 pt-4 border-t border-[var(--hairline)] flex flex-wrap items-center justify-between gap-3">
-              <div className="text-[12.5px] text-[var(--text-3)] tabular-nums">
-                {myToWatchItems.length} yours · {friendToWatchItems.length} theirs
+            {/* Chips & Pick Action Row (no divider line) */}
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSection("yours")}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.07] transition-all cursor-pointer active:scale-95 tabular-nums"
+                >
+                  <Bookmark className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                  <span className="font-semibold text-[var(--text)]">{myToWatchItems.length}</span>
+                  <span>yours</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSection("friend")}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.07] transition-all cursor-pointer active:scale-95 tabular-nums"
+                >
+                  <UserIcon className="w-3.5 h-3.5 text-[var(--text-3)] shrink-0" />
+                  <span className="font-semibold text-[var(--text)]">{friendToWatchItems.length}</span>
+                  <span>theirs</span>
+                </button>
               </div>
 
               <button
                 id="blend-pick-tonight-btn"
                 type="button"
                 onClick={handlePickForTonight}
-                className="inline-flex items-center gap-2 min-h-[38px] px-4 rounded-full text-[13px] font-semibold bg-[var(--surface2)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] text-[var(--text)] transition-all cursor-pointer active:scale-95"
+                className="inline-flex items-center gap-2 min-h-[36px] px-4 rounded-full text-[13px] font-semibold bg-[var(--surface2)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] text-[var(--text)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] transition-all cursor-pointer active:scale-95"
               >
                 <Shuffle className="w-3.5 h-3.5" />
                 <span>Pick for Tonight</span>
@@ -983,38 +977,58 @@ export function BlendView({
             </div>
           </div>
 
-          {/* Segmented Section Tabs */}
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[var(--surface2)]">
+          {/* Segmented Section Tabs with Icons & Crisp Contrast */}
+          <div className="grid grid-cols-4 gap-1 p-1.5 rounded-[20px] sm:rounded-full bg-black/[0.06] dark:bg-[#141416] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.06]">
             {(
               [
-                { id: "matches", label: "Matches", count: sharedMatches.length },
-                { id: "together", label: "Together", count: modePicks.length },
-                { id: "friend", label: partner.name.split(" ")[0] || "Friend", count: friendToWatchItems.length },
-                { id: "yours", label: "Yours", count: myToWatchItems.length },
+                { id: "matches", label: "Matches", count: sharedMatches.length, Icon: Layers },
+                { id: "together", label: "Together", count: modePicks.length, Icon: Heart },
+                {
+                  id: "friend",
+                  label: formatDisplayName(partner.name.split(" ")[0] || "Friend"),
+                  count: friendToWatchItems.length,
+                  Icon: UserIcon,
+                },
+                { id: "yours", label: "Yours", count: myToWatchItems.length, Icon: Bookmark },
               ] as const
-            ).map((t) => {
-              const active = section === t.id;
+            ).map(({ id, label, count, Icon }) => {
+              const active = section === id;
               return (
                 <button
-                  key={t.id}
-                  id={`blend-tab-${t.id}`}
+                  key={id}
+                  id={`blend-tab-${id}`}
                   type="button"
-                  onClick={() => setSection(t.id)}
-                  className={`min-h-[38px] px-2 rounded-full text-[12.5px] font-semibold transition-all cursor-pointer truncate tabular-nums ${
+                  onClick={() => setSection(id)}
+                  className={`min-h-[48px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 rounded-[14px] sm:rounded-full flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-[11.5px] sm:text-[13px] font-semibold transition-all duration-200 cursor-pointer active:scale-[0.97] min-w-0 ${
                     active
-                      ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
-                      : "text-[var(--text-3)] hover:text-[var(--text)]"
+                      ? "bg-white dark:bg-[#2a2a2f] text-[var(--text)] shadow-[0_2px_8px_rgba(0,0,0,0.08)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.45)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.10]"
+                      : "text-[var(--text-3)] hover:text-[var(--text-2)]"
                   }`}
                 >
-                  {t.label}
-                  {t.count > 0 ? ` (${t.count})` : ""}
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                      active ? "text-[var(--brand-text)]" : "opacity-75"
+                    } ${id === "together" && active ? "fill-current" : ""}`}
+                  />
+                  <span className="truncate max-w-full leading-tight">{label}</span>
+                  {count > 0 && (
+                    <span
+                      className={`hidden sm:inline text-[11px] tabular-nums leading-none px-1.5 py-0.5 rounded-full ${
+                        active
+                          ? "bg-black/[0.06] dark:bg-white/[0.12] text-[var(--text-2)]"
+                          : "text-[var(--text-3)]/80"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
 
-          {/* Active Section List */}
-          <div className="apple-inset-group rounded-[22px] overflow-hidden divide-y divide-[var(--hairline)]">
+          {/* Active Section List (Minimal, No Split Lines) */}
+          <div className="apple-inset-group rounded-[24px] p-1.5 sm:p-2 space-y-0.5 overflow-hidden">
             {section === "matches" &&
               (sharedMatches.length === 0 ? (
                 <div className="px-6 py-12 text-center space-y-2">
@@ -1023,8 +1037,8 @@ export function BlendView({
                   </p>
                   <p className="text-[13px] text-[var(--text-3)] max-w-xs mx-auto leading-relaxed">
                     {friendToWatchItems.length === 0
-                      ? `Waiting for ${partner.name} to sync their ${isGaming ? "gaming" : "watch"} list.`
-                      : `Browse ${partner.name}'s tab and add a title to match immediately.`}
+                      ? `Waiting for ${formatDisplayName(partner.name)} to sync their ${isGaming ? "gaming" : "watch"} list.`
+                      : `Browse ${formatDisplayName(partner.name)}'s tab and add a title to match immediately.`}
                   </p>
                   {friendToWatchItems.length > 0 && (
                     <button
@@ -1032,7 +1046,7 @@ export function BlendView({
                       onClick={() => setSection("friend")}
                       className="mt-2 inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--brand-text)] cursor-pointer hover:underline"
                     >
-                      <span>Explore {partner.name}&apos;s list</span>
+                      <span>Explore {formatDisplayName(partner.name)}&apos;s list</span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   )}
@@ -1058,7 +1072,7 @@ export function BlendView({
                     Your Together queue is empty
                   </p>
                   <p className="text-[13px] text-[var(--text-3)] max-w-xs mx-auto leading-relaxed">
-                    Tap the heart on any title in Matches, {partner.name}&apos;s list, or Yours to save it for your next watch night.
+                    Tap the heart on any title in Matches, {formatDisplayName(partner.name)}&apos;s list, or Yours to save it for your next watch night.
                   </p>
                 </div>
               ) : (
@@ -1067,7 +1081,7 @@ export function BlendView({
                   const meta = [
                     formatMediaTypeLabel(pick.media_type),
                     pick.release_year,
-                    `Added by ${pick.addedByUid === myUid ? "you" : pick.addedByName}`,
+                    `Added by ${pick.addedByUid === myUid ? "you" : formatDisplayName(pick.addedByName)}`,
                   ]
                     .filter(Boolean)
                     .join(" · ");
@@ -1075,7 +1089,7 @@ export function BlendView({
                   return (
                     <div
                       key={pick.id}
-                      className={`px-4 sm:px-5 py-3 flex items-center gap-3.5 transition-opacity ${
+                      className={`px-3 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-3.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-all ${
                         pick.watched ? "opacity-55" : ""
                       }`}
                     >

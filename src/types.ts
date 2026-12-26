@@ -215,13 +215,68 @@ export interface TvSeriesDetails {
   seasons: TvSeason[];
 }
 
-export type TabType = "towatch" | "watched" | "settings";
+export type TabType = "towatch" | "watched" | "blend" | "settings";
 export type SortByType = "newest" | "rating" | "release";
 export type ViewMode = "detailed" | "compact" | "grid" | "cards" | "timeline";
 export type WatchedViewMode = "detailed" | "compact" | "grid" | "cards" | "timeline";
 export type ToWatchViewMode = "detailed" | "compact" | "grid" | "cards";
 export type TimelinePeriod = "month" | "week" | "year";
 export type WatchedCategory = "all" | "movies" | "series" | "anime";
+
+export interface BlendRecord {
+  id: string;
+  status: "pending" | "accepted";
+  memberUids: string[];
+  createdBy: string;
+  senderEmail: string;
+  senderName: string;
+  senderPhoto: string;
+  recipientEmail: string;
+  recipientUid: string;
+  recipientName: string;
+  recipientPhoto: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface BlendSnapshotItem {
+  id: string;
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  release_year: string | null;
+  media_type: "movie" | "tv" | "game" | "anime";
+  priority: PriorityLevel;
+  genres: string[];
+  platforms: string[];
+}
+
+export interface BlendSnapshot {
+  blendId: string;
+  userId: string;
+  items: BlendSnapshotItem[];
+  watchedTmdbIds: number[];
+  updatedAt?: unknown;
+}
+
+export interface BlendPick {
+  id: string;
+  blendId: string;
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  release_year: string | null;
+  media_type: "movie" | "tv" | "game" | "anime";
+  genres: string[];
+  platforms: string[];
+  addedByUid: string;
+  addedByName: string;
+  watched: boolean;
+  watchedDate?: string | null;
+  note?: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface MovieCollection {
   id: string;

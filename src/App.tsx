@@ -33,6 +33,7 @@ import {
   ArrowUpDown,
   Gamepad2,
   ExternalLink,
+  Users,
 } from "lucide-react";
 import {
   getStoredTheme,
@@ -44,6 +45,7 @@ import {
 import {
   getLocalWatchlist,
   saveLocalWatchlist,
+  getLocalGamesWatchlist,
   getLocalWatchlistForMode,
   saveLocalWatchlistForMode,
   getLocalAppMode,
@@ -80,6 +82,7 @@ import { OttBadge, getPlatformAccentTheme } from "./components/OttBadge";
 import { DatePickerPopover, formatHumanDate } from "./components/DatePickerPopover";
 import { WatchVenuePopover, WatchVenueType } from "./components/WatchVenuePopover";
 import { SettingsView } from "./components/SettingsView";
+import { BlendView } from "./components/BlendView";
 import { WatchedTimelineView } from "./components/WatchedTimelineView";
 import { SearchAddDrawer } from "./components/SearchAddDrawer";
 import { UniversalSearchDrawer } from "./components/UniversalSearchDrawer";
@@ -96,6 +99,8 @@ import {
   type PriorityLevel,
   type AppMode,
   type GamePlayStatus,
+  type BlendSnapshotItem,
+  type BlendPick,
   PRIORITY_CONFIGS,
   PRIORITY_ORDER,
   getPriorityConfig,
@@ -120,6 +125,7 @@ import {
   syncTvProgressToCloud,
   type SyncStatus,
 } from "./lib/firebaseSync";
+import { syncMySnapshotToAllBlends } from "./lib/firebaseBlend";
 
 function getLocalTodayString(): string {
   const d = new Date();
@@ -132,7 +138,23 @@ function getLocalTodayString(): string {
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>(() => getLocalAppMode());
   const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
-  const [tab, setTab] = useState<TabType>("towatch");
+  const [initialBlendId, setInitialBlendId] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const id = params.get("blend");
+      return id && /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? id : null;
+    } catch {
+      return null;
+    }
+  });
+  const [tab, setTab] = useState<TabType>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get("blend") ? "blend" : "towatch";
+    } catch {
+      return "towatch";
+    }
+  });
   const [movies, setMovies] = useState<WatchlistMovie[]>([]);
   const [watched, setWatched] = useState<WatchlistMovie[]>([]);
   const [loading, setLoading] = useState(true);
@@ -568,6 +590,32 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  // Keep accepted Blend snapshots refreshed in the background (debounced)
+  const blendSyncTimerRef = useRef<number | null>(null);
+  const blendInitSkippedRef = useRef(true);
+  useEffect(() => {
+    if (!user) {
+      blendInitSkippedRef.current = true;
+      return;
+    }
+    if (blendInitSkippedRef.current) {
+      blendInitSkippedRef.current = false;
+      return;
+    }
+    if (blendSyncTimerRef.current) {
+      window.clearTimeout(blendSyncTimerRef.current);
+    }
+    blendSyncTimerRef.current = window.setTimeout(() => {
+      const combined = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
+      syncMySnapshotToAllBlends(user.uid, combined).catch(() => {});
+    }, 1800);
+    return () => {
+      if (blendSyncTimerRef.current) {
+        window.clearTimeout(blendSyncTimerRef.current);
+      }
+    };
+  }, [user, movies, watched]);
+
   const handleSignIn = useCallback(async () => {
     const signedIn = await loginWithGoogle();
     if (signedIn) {
@@ -819,6 +867,44 @@ export default function App() {
       handlePromptAddToWatchlist(item);
     },
     [handlePromptAddToWatchlist]
+  );
+
+  const handleAddFromBlend = useCallback(
+    (item: BlendSnapshotItem | BlendPick) => {
+      const isGameItem = item.media_type === "game" || appMode === "gaming";
+      handleSelectPriorityAndAdd("wanna_see", {
+        tmdb_id: item.tmdb_id,
+        title: item.title,
+        poster_path: item.poster_path,
+        release_year: item.release_year,
+        media_type: item.media_type || (isGameItem ? "game" : "movie"),
+        overview: null,
+        genres: item.genres || [],
+        platforms: item.platforms || [],
+      });
+    },
+    [appMode, handleSelectPriorityAndAdd]
+  );
+
+  const handleOpenDetailFromBlend = useCallback(
+    (item: BlendSnapshotItem | BlendPick) => {
+      const existing = [...movies, ...watched].find((m) => m.tmdb_id === item.tmdb_id);
+      if (existing) {
+        setDetailMovie(existing);
+        return;
+      }
+      setDetailMovie({
+        tmdb_id: item.tmdb_id,
+        title: item.title,
+        poster_path: item.poster_path,
+        release_year: item.release_year,
+        media_type: item.media_type,
+        overview: null,
+        genres: item.genres || [],
+        platforms: item.platforms || [],
+      });
+    },
+    [movies, watched]
   );
 
   const handleOpenWatchedModal = useCallback(
@@ -2169,6 +2255,29 @@ export default function App() {
             onPullCloud={handlePullCloud}
             onPushCloud={handlePushCloud}
           />
+        ) : tab === "blend" ? (
+          <BlendView
+            user={user}
+            authReady={authReady}
+            appMode={appMode}
+            allLocalItems={[...getLocalWatchlist(), ...getLocalGamesWatchlist()]}
+            initialBlendId={initialBlendId}
+            onConsumeInitialBlendId={() => {
+              setInitialBlendId(null);
+              try {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has("blend")) {
+                  url.searchParams.delete("blend");
+                  window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+                }
+              } catch {
+                // ignore
+              }
+            }}
+            onSignIn={handleSignIn}
+            onAddToMyWatchlist={handleAddFromBlend}
+            onOpenDetail={handleOpenDetailFromBlend}
+          />
         ) : (
           <>
             {/* Section Header & Apple Segmented View Switcher */}
@@ -2542,7 +2651,7 @@ export default function App() {
                 id="nav-tab-watched"
                 type="button"
                 onClick={() => setTab("watched")}
-                className={`flex-1 min-h-[46px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2.5 px-2.5 sm:px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
+                className={`flex-1 min-h-[46px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2.5 px-2 sm:px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
                   tab === "watched"
                     ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-sm"
                     : "text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/60"
@@ -2552,6 +2661,20 @@ export default function App() {
                 <span className="truncate tabular-nums">
                   {appMode === "gaming" ? `Played (${watched.length})` : `Watched (${watched.length})`}
                 </span>
+              </button>
+
+              <button
+                id="nav-tab-blend"
+                type="button"
+                onClick={() => setTab("blend")}
+                className={`flex-1 min-h-[46px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2.5 px-2 sm:px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
+                  tab === "blend"
+                    ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-sm"
+                    : "text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/60"
+                }`}
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span className="truncate">Blend</span>
               </button>
             </div>
           </div>
@@ -3112,7 +3235,7 @@ export default function App() {
       />
 
       {/* Floating Action Button (FAB) */}
-      {tab !== "settings" && !isAnyModalOpen && (
+      {tab !== "settings" && tab !== "blend" && !isAnyModalOpen && (
         <button
           id="open-search-drawer-fab"
           type="button"

@@ -16,6 +16,7 @@ import {
   type TimelinePeriod,
   type AppMode,
   type GamePlayStatus,
+  type TabType,
   PRIORITY_CONFIGS,
   PRIORITY_ORDER,
   getPriorityLabel,
@@ -25,7 +26,7 @@ import { getPlatformAccentTheme } from "./OttBadge";
 interface FilterDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  tab: "towatch" | "watched" | "settings";
+  tab: TabType;
   appMode?: AppMode;
   selectedPriorityFilter: PriorityLevel | "all";
   onSelectPriority: (priority: PriorityLevel | "all") => void;

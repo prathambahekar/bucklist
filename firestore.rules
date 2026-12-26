@@ -277,5 +277,226 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(collectionId) && isOwner(userId);
       }
     }
+
+    // --- Blend Mode Helpers ---
+    function isBlendMember(blendId) {
+      return isVerified()
+        && exists(/databases/$(database)/documents/blends/$(blendId))
+        && request.auth.uid in get(/databases/$(database)/documents/blends/$(blendId)).data.memberUids;
+    }
+
+    function isValidEmailStr(val) {
+      return val is string && val.size() >= 3 && val.size() <= 254 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidBlend(data, blendId) {
+      return data.id is string
+        && data.id == blendId
+        && data.id.size() <= 128
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.status is string && data.status in ['pending', 'accepted']
+        && data.memberUids is list
+        && data.memberUids.size() >= 1
+        && data.memberUids.size() <= 2
+        && data.memberUids[0] is string
+        && data.memberUids[0].size() <= 128
+        && data.createdBy is string
+        && data.createdBy.size() <= 128
+        && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidEmailStr(data.senderEmail)
+        && data.senderName is string && data.senderName.size() <= 120
+        && data.senderPhoto is string && data.senderPhoto.size() <= 2048
+        && isValidEmailStr(data.recipientEmail)
+        && data.recipientUid is string && data.recipientUid.size() <= 128
+        && data.recipientName is string && data.recipientName.size() <= 120
+        && data.recipientPhoto is string && data.recipientPhoto.size() <= 2048
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBlendSnapshot(data, blendId, userId) {
+      return data.blendId is string
+        && data.blendId == blendId
+        && data.userId is string
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.items is list
+        && data.items.size() <= 250
+        && (data.items.size() == 0 || (data.items[0] is map && data.items[0].tmdb_id is number && data.items[0].title is string && data.items[0].title.size() <= 300))
+        && data.watchedTmdbIds is list
+        && data.watchedTmdbIds.size() <= 500
+        && (data.watchedTmdbIds.size() == 0 || data.watchedTmdbIds[0] is number)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBlendPick(data, blendId, pickId) {
+      return data.id is string
+        && data.id == pickId
+        && data.id.size() <= 128
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.blendId is string
+        && data.blendId == blendId
+        && data.tmdb_id is number
+        && data.title is string && data.title.size() <= 300
+        && data.media_type is string && data.media_type in ['movie', 'tv', 'game', 'anime']
+        && isStringList(data.genres, 20)
+        && isStringList(data.platforms, 25)
+        && data.addedByUid is string
+        && data.addedByUid.size() <= 128
+        && data.addedByUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.addedByName is string && data.addedByName.size() <= 120
+        && data.watched is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('poster_path' in data) || isNullableString(data.poster_path, 1000))
+        && (!('release_year' in data) || isNullableString(data.release_year, 16))
+        && (!('watchedDate' in data) || isNullableString(data.watchedDate, 40))
+        && (!('note' in data) || isNullableString(data.note, 240));
+    }
+
+    // --- /blends/{blendId} (PII emails visible ONLY to blend members or invited recipient) ---
+    match /blends/{blendId} {
+      allow get: if isVerified() && isValidId(blendId) && (
+        resource == null
+        || request.auth.uid in existing().memberUids
+        || existing().recipientEmail == authEmail().lower()
+      );
+      allow list: if isVerified() && (
+        request.auth.uid in existing().memberUids
+        || existing().recipientEmail == authEmail().lower()
+      );
+
+      allow create: if isVerified()
+        && isValidId(blendId)
+        && incoming().keys().hasAll([
+          'id', 'status', 'memberUids', 'createdBy',
+          'senderEmail', 'senderName', 'senderPhoto',
+          'recipientEmail', 'recipientUid', 'recipientName', 'recipientPhoto',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'status', 'memberUids', 'createdBy',
+          'senderEmail', 'senderName', 'senderPhoto',
+          'recipientEmail', 'recipientUid', 'recipientName', 'recipientPhoto',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidBlend(incoming(), blendId)
+        && incoming().status == 'pending'
+        && incoming().createdBy == request.auth.uid
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().senderEmail == authEmail().lower()
+        && incoming().recipientEmail == incoming().recipientEmail.lower()
+        && incoming().recipientEmail != authEmail().lower()
+        && incoming().recipientUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(blendId)
+        && isValidBlend(incoming(), blendId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().senderEmail == existing().senderEmail
+        && incoming().recipientEmail == existing().recipientEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Invited recipient accepts pending invite
+          (
+            existing().status == 'pending'
+            && existing().recipientEmail == authEmail().lower()
+            && incoming().status == 'accepted'
+            && incoming().recipientUid == request.auth.uid
+            && incoming().memberUids.size() == 2
+            && existing().createdBy in incoming().memberUids
+            && request.auth.uid in incoming().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'memberUids', 'recipientUid', 'recipientName', 'recipientPhoto', 'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2: Existing member refreshes their own display profile fields
+          (
+            request.auth.uid in existing().memberUids
+            && incoming().status == existing().status
+            && incoming().memberUids == existing().memberUids
+            && incoming().recipientUid == existing().recipientUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'senderName', 'senderPhoto', 'recipientName', 'recipientPhoto', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(blendId) && (
+        request.auth.uid in existing().memberUids
+        || existing().recipientEmail == authEmail().lower()
+      );
+
+      // --- /blends/{blendId}/snapshots/{userId} ---
+      match /snapshots/{userId} {
+        allow get: if isValidId(blendId) && isValidId(userId) && isBlendMember(blendId);
+        allow list: if isVerified() && isBlendMember(blendId) && existing().blendId == blendId;
+
+        allow create: if isOwner(userId)
+          && isValidId(blendId)
+          && isValidId(userId)
+          && isBlendMember(blendId)
+          && incoming().keys().hasAll(['blendId', 'userId', 'items', 'watchedTmdbIds', 'updatedAt'])
+          && incoming().keys().hasOnly(['blendId', 'userId', 'items', 'watchedTmdbIds', 'updatedAt'])
+          && isValidBlendSnapshot(incoming(), blendId, userId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(blendId)
+          && isValidId(userId)
+          && isBlendMember(blendId)
+          && isValidBlendSnapshot(incoming(), blendId, userId)
+          && incoming().blendId == existing().blendId
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'watchedTmdbIds', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(blendId) && isValidId(userId);
+      }
+
+      // --- /blends/{blendId}/picks/{pickId} ---
+      match /picks/{pickId} {
+        allow get: if isValidId(blendId) && isValidId(pickId) && isBlendMember(blendId);
+        allow list: if isVerified() && isBlendMember(blendId) && existing().blendId == blendId;
+
+        allow create: if isVerified()
+          && isValidId(blendId)
+          && isValidId(pickId)
+          && isBlendMember(blendId)
+          && incoming().keys().hasAll([
+            'id', 'blendId', 'tmdb_id', 'title', 'media_type', 'genres', 'platforms',
+            'addedByUid', 'addedByName', 'watched', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id', 'blendId', 'tmdb_id', 'title', 'poster_path', 'release_year',
+            'media_type', 'genres', 'platforms', 'addedByUid', 'addedByName',
+            'watched', 'watchedDate', 'note', 'createdAt', 'updatedAt'
+          ])
+          && isValidBlendPick(incoming(), blendId, pickId)
+          && incoming().addedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerified()
+          && isValidId(blendId)
+          && isValidId(pickId)
+          && isBlendMember(blendId)
+          && isValidBlendPick(incoming(), blendId, pickId)
+          && incoming().id == existing().id
+          && incoming().blendId == existing().blendId
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['watched', 'watchedDate', 'note', 'updatedAt']);
+
+        allow delete: if isVerified() && isValidId(blendId) && isValidId(pickId) && isBlendMember(blendId);
+      }
+    }
   }
 }

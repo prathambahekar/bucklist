@@ -243,6 +243,200 @@
         }
       },
       "required": ["id", "userId", "name", "movie_ids", "created_at", "updatedAt"]
+    },
+    "Blend": {
+      "title": "Blend",
+      "description": "A shared 1-on-1 watchlist blend linking two Bucklist users by verified email.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic blend ID derived from both member emails."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"],
+          "description": "Invitation status."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "List of 1 (pending) or 2 (accepted) member Firebase Auth UIDs."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who sent the blend invite."
+        },
+        "senderEmail": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Lowercase email of the invite sender (visible only to blend members/recipient)."
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the sender."
+        },
+        "senderPhoto": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Avatar URL of the sender."
+        },
+        "recipientEmail": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Lowercase email of the invited friend (visible only to blend members/recipient)."
+        },
+        "recipientUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the recipient once accepted."
+        },
+        "recipientName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the recipient once accepted."
+        },
+        "recipientPhoto": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Avatar URL of the recipient once accepted."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last blend update."
+        }
+      },
+      "required": ["id", "status", "memberUids", "createdBy", "senderEmail", "senderName", "senderPhoto", "recipientEmail", "recipientUid", "recipientName", "recipientPhoto", "createdAt", "updatedAt"]
+    },
+    "BlendSnapshot": {
+      "title": "BlendSnapshot",
+      "description": "Compact read-shared snapshot of one member's To Watch items and watched TMDB IDs inside a blend.",
+      "type": "object",
+      "properties": {
+        "blendId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent blend document ID."
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching doc ID."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 250 compact To Watch items."
+        },
+        "watchedTmdbIds": {
+          "type": "array",
+          "description": "Bounded list of up to 500 watched TMDB IDs for smart overlap filtering."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snapshot was last refreshed."
+        }
+      },
+      "required": ["blendId", "userId", "items", "watchedTmdbIds", "updatedAt"]
+    },
+    "BlendPick": {
+      "title": "BlendPick",
+      "description": "A title pinned to the shared Together watchlist inside a blend.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching pickId."
+        },
+        "blendId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent blend document ID."
+        },
+        "tmdb_id": {
+          "type": "number",
+          "description": "TMDB or RAWG numeric identifier."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Title of the movie, show, anime, or game."
+        },
+        "poster_path": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Poster path or URL."
+        },
+        "release_year": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Release year string."
+        },
+        "media_type": {
+          "type": "string",
+          "enum": ["movie", "tv", "game", "anime"],
+          "description": "Type of media."
+        },
+        "genres": {
+          "type": "array",
+          "description": "Bounded list of up to 20 genre names."
+        },
+        "platforms": {
+          "type": "array",
+          "description": "Bounded list of up to 25 platform names."
+        },
+        "addedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the blend member who pinned this item."
+        },
+        "addedByName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the member who pinned this item."
+        },
+        "watched": {
+          "type": "boolean",
+          "description": "Whether the pair has watched this title together."
+        },
+        "watchedDate": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional date watched together."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional short note (e.g., movie night pick)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when pinned."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["id", "blendId", "tmdb_id", "title", "media_type", "genres", "platforms", "addedByUid", "addedByName", "watched", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -261,6 +455,18 @@
     "/users/{userId}/collections/{collectionId}": {
       "schema": { "$ref": "#/entities/Collection" },
       "description": "Custom user collections referencing watchlist items."
+    },
+    "/blends/{blendId}": {
+      "schema": { "$ref": "#/entities/Blend" },
+      "description": "1-on-1 friend blend connections and pending email invites."
+    },
+    "/blends/{blendId}/snapshots/{userId}": {
+      "schema": { "$ref": "#/entities/BlendSnapshot" },
+      "description": "Compact To Watch list snapshot shared only with the blend partner."
+    },
+    "/blends/{blendId}/picks/{pickId}": {
+      "schema": { "$ref": "#/entities/BlendPick" },
+      "description": "Shared Together watch queue inside an accepted blend."
     }
   }
 }

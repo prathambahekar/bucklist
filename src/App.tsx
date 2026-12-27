@@ -2743,7 +2743,7 @@ export default function App() {
             {tab === "watched" && (watchedFriendOptions.length > 0 || unratedWatchedCount > 0) && (
               <div
                 id="watched-quick-filters"
-                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 mb-3.5 px-0.5"
+                className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 sm:mx-0 sm:px-0 pb-0.5 mb-3.5"
               >
                 <button
                   type="button"

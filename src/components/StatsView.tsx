@@ -503,8 +503,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                    <span className="text-[11.5px] font-medium text-[var(--text-3)]">
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 tabular-nums">
+                    <span className="text-[11px] sm:text-[11.5px] font-medium text-[var(--text-3)] whitespace-nowrap">
                       {friend.count}{" "}
                       {isGaming
                         ? friend.count === 1
@@ -515,7 +515,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                         : "titles"}
                     </span>
                     {friend.avgRating && (
-                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-text)]">
+                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-text)] whitespace-nowrap">
                         {friend.avgRating}★
                       </span>
                     )}

@@ -179,6 +179,7 @@ export function BlendView({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [noteModalPick, setNoteModalPick] = useState<BlendPick | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
+  const [moreActionPick, setMoreActionPick] = useState<BlendPick | null>(null);
 
   // Feedback toast
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -683,42 +684,43 @@ export function BlendView({
     return (
       <div
         key={`${item.media_type}-${item.tmdb_id}`}
-        className="px-3 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-3.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-colors"
+        className="px-2 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-2.5 sm:gap-3.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-colors"
       >
         <button
           type="button"
           onClick={() => onOpenDetail(item)}
-          className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
+          className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
         >
           <img
             src={poster || posterFallback}
             alt={item.title}
             loading="lazy"
-            className="w-11 h-[64px] rounded-[9px] object-cover shrink-0 bg-[var(--surface2)] shadow-[var(--shadow-xs)]"
+            className="w-10 h-[58px] sm:w-11 sm:h-[64px] rounded-[9px] object-cover shrink-0 bg-[var(--surface2)] shadow-[var(--shadow-xs)]"
           />
           <div className="min-w-0 flex-1">
-            <p className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)] truncate leading-snug">
+            <p className="text-[14.5px] sm:text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)] line-clamp-2 sm:truncate leading-[1.25]">
               {item.title}
             </p>
-            <p className="text-[12.5px] text-[var(--text-3)] mt-0.5 truncate leading-snug">
+            <p className="text-[12px] sm:text-[12.5px] text-[var(--text-3)] mt-0.5 line-clamp-2 sm:truncate leading-snug">
               {metaParts.join(" · ")}
             </p>
             {item.genres?.length > 0 && (
-              <p className="text-[11.5px] text-[var(--text-3)]/80 mt-0.5 truncate">
+              <p className="text-[11px] sm:text-[11.5px] text-[var(--text-3)]/80 mt-0.5 truncate">
                 {item.genres.slice(0, 2).join(", ")}
               </p>
             )}
           </div>
         </button>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {options.showAddBtn && (
             <button
               type="button"
               disabled={isBusy}
               onClick={() => handleAddFromFriend(item)}
-              className="inline-flex items-center gap-1 h-9 px-3 rounded-full text-[12px] font-semibold bg-[var(--surface2)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] text-[var(--text)] transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1 h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-full text-[12px] font-semibold bg-[var(--surface2)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] text-[var(--text)] transition-all cursor-pointer active:scale-95 disabled:opacity-50"
               title="Add to your To Watch list"
+              aria-label="Add to your To Watch list"
             >
               {busyAction === `add-${item.tmdb_id}` ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -734,7 +736,7 @@ export function BlendView({
               type="button"
               disabled={isBusy}
               onClick={() => handleToggleTogether(item)}
-              className={`inline-flex items-center justify-center h-9 w-9 rounded-full transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${
+              className={`inline-flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 rounded-full transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${
                 isPinned
                   ? "bg-[var(--brand-soft)] text-[var(--brand-text)]"
                   : "text-[var(--text-3)] hover:text-[var(--text)] hover:bg-[var(--surface2)]"
@@ -1052,9 +1054,9 @@ export function BlendView({
       {acceptedBlends.length > 0 && activeBlend && partner && (
         <div className="space-y-4 sm:space-y-5">
           {/* Active Blend Summary Card (Minimal, Mobile-First, No Split Lines) */}
-          <div className="apple-inset-group rounded-[26px] p-4 sm:p-6">
-            <div className="flex items-center justify-between gap-2.5 sm:gap-3">
-              <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
+          <div className="apple-inset-group rounded-[26px] p-3.5 sm:p-6">
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              <div className="flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1">
                 <button
                   id="blend-back-to-list-btn"
                   type="button"
@@ -1291,10 +1293,17 @@ export function BlendView({
                     const myRating = myWatchedRatingsMap.get(pick.tmdb_id);
                     const friendRating = friendWatchedRatingsMap[String(pick.tmdb_id)];
 
+                    const addedByLabel =
+                      pick.addedByUid === myUid
+                        ? "By you"
+                        : `By ${formatDisplayName(
+                            (pick.addedByName || "").split(" ")[0] || friendFirst
+                          )}`;
+
                     const meta = [
                       formatMediaTypeLabel(pick.media_type),
                       pick.release_year,
-                      `Added by ${pick.addedByUid === myUid ? "you" : formatDisplayName(pick.addedByName)}`,
+                      addedByLabel,
                     ]
                       .filter(Boolean)
                       .join(" · ");
@@ -1302,7 +1311,7 @@ export function BlendView({
                     return (
                       <div
                         key={pick.id}
-                        className="px-3 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-3 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-all"
+                        className="px-2 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-2.5 sm:gap-3 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-all"
                       >
                         <button
                           type="button"
@@ -1328,33 +1337,33 @@ export function BlendView({
                         <button
                           type="button"
                           onClick={() => onOpenDetail(pick)}
-                          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                          className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <img
                             src={poster || posterFallback}
                             alt={pick.title}
                             loading="lazy"
-                            className={`w-10 h-[58px] rounded-[8px] object-cover shrink-0 bg-[var(--surface2)] ${
+                            className={`w-9 h-[54px] sm:w-10 sm:h-[58px] rounded-[8px] object-cover shrink-0 bg-[var(--surface2)] ${
                               pick.watched ? "opacity-85" : ""
                             }`}
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)] truncate leading-snug">
+                            <p className="text-[14.5px] sm:text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)] line-clamp-2 sm:truncate leading-[1.25]">
                               {pick.title}
                             </p>
-                            <p className="text-[12.5px] text-[var(--text-3)] mt-0.5 truncate">
+                            <p className="text-[12px] sm:text-[12.5px] text-[var(--text-3)] mt-0.5 line-clamp-2 sm:truncate leading-snug">
                               {meta}
                             </p>
                             {pick.note && (
-                              <p className="mt-1 inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface2)] text-[var(--text-2)]">
+                              <p className="mt-1 inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-[10.5px] sm:text-[11px] font-medium bg-[var(--surface2)] text-[var(--text-2)]">
                                 <MessageSquare className="w-2.5 h-2.5 shrink-0 opacity-70" />
                                 <span className="truncate">{pick.note}</span>
                               </p>
                             )}
                             {watchedWarning && (
-                              <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/14 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
+                              <span className="mt-1 inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/14 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
                                 <AlertCircle className="w-3 h-3 shrink-0" />
-                                {watchedWarning}
+                                <span className="truncate">{watchedWarning}</span>
                               </span>
                             )}
                             {pick.watched && (
@@ -1420,30 +1429,19 @@ export function BlendView({
                           </div>
                         </button>
 
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openNoteModal(pick)}
-                            className={`h-8 w-8 rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
-                              pick.note
-                                ? "text-[var(--brand-text)] bg-[var(--brand-soft)] hover:brightness-95"
-                                : "text-[var(--text-3)] hover:text-[var(--text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
-                            }`}
-                            title={pick.note ? "Edit note" : "Add note"}
-                            aria-label={pick.note ? "Edit note" : "Add note"}
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyAction === `rmpick-${pick.id}`}
-                            onClick={() => handleRemovePick(pick)}
-                            className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer transition-colors shrink-0"
-                            aria-label="Remove from Together"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setMoreActionPick(pick)}
+                          className={`h-8 w-8 rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                            pick.note
+                              ? "text-[var(--brand-text)] bg-[var(--brand-soft)]/80 hover:bg-[var(--brand-soft)]"
+                              : "text-[var(--text-3)] hover:text-[var(--text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                          }`}
+                          title="More actions"
+                          aria-label={`More actions for ${pick.title}`}
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
                       </div>
                     );
                   };
@@ -1453,7 +1451,7 @@ export function BlendView({
                       {upNextPicks.length > 0 && (
                         <div className="space-y-0.5">
                           {watchedTogetherPicks.length > 0 && (
-                            <div className="flex items-center justify-between px-3.5 pt-2 pb-1">
+                            <div className="flex items-center justify-between px-2.5 sm:px-3.5 pt-2 pb-1">
                               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
                                 Up Next
                               </span>
@@ -1468,7 +1466,7 @@ export function BlendView({
 
                       {watchedTogetherPicks.length > 0 && (
                         <div className={`space-y-0.5 ${upNextPicks.length > 0 ? "pt-2" : ""}`}>
-                          <div className="flex items-center justify-between px-3.5 pt-1 pb-1">
+                          <div className="flex items-center justify-between px-2.5 sm:px-3.5 pt-1 pb-1">
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
                               Watched Together
                             </span>
@@ -1849,6 +1847,111 @@ export function BlendView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Together Pick More Actions Sheet */}
+      {moreActionPick && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
+          onClick={() => setMoreActionPick(null)}
+        >
+          <div
+            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-4 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
+
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={getPosterUrl(moreActionPick.poster_path) || posterFallback}
+                alt={moreActionPick.title}
+                className="w-11 h-[64px] rounded-[10px] object-cover shrink-0 bg-[var(--surface2)]"
+              />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[16px] font-bold tracking-[-0.02em] text-[var(--text)] line-clamp-2 leading-snug">
+                  {moreActionPick.title}
+                </h3>
+                <p className="text-[12.5px] text-[var(--text-3)] mt-0.5 truncate">
+                  {[
+                    formatMediaTypeLabel(moreActionPick.media_type),
+                    moreActionPick.release_year,
+                    moreActionPick.addedByUid === myUid
+                      ? "By you"
+                      : `By ${formatDisplayName(moreActionPick.addedByName || "")}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoreActionPick(null)}
+                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)] text-[var(--text-2)] cursor-pointer shrink-0"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <button
+                id="blend-pick-action-note"
+                type="button"
+                onClick={() => {
+                  const target = moreActionPick;
+                  setMoreActionPick(null);
+                  openNoteModal(target);
+                }}
+                className="w-full min-h-[48px] px-4 rounded-[16px] bg-[var(--surface2)] hover:brightness-95 dark:hover:brightness-115 flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99]"
+              >
+                <MessageSquare className="w-4.5 h-4.5 text-[var(--brand-text)] shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[14.5px] font-semibold text-[var(--text)] leading-tight">
+                    {moreActionPick.note ? "Edit Note" : "Add Note"}
+                  </p>
+                  {moreActionPick.note && (
+                    <p className="text-[12px] text-[var(--text-3)] truncate mt-0.5">
+                      {moreActionPick.note}
+                    </p>
+                  )}
+                </div>
+                <ChevronRight className="w-4 h-4 text-[var(--text-3)] shrink-0" />
+              </button>
+
+              <button
+                id="blend-pick-action-watched"
+                type="button"
+                onClick={() => {
+                  const target = moreActionPick;
+                  setMoreActionPick(null);
+                  handleTogglePickWatched(target);
+                }}
+                className="w-full min-h-[48px] px-4 rounded-[16px] bg-[var(--surface2)] hover:brightness-95 dark:hover:brightness-115 flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99]"
+              >
+                <CheckCircle2 className="w-4.5 h-4.5 text-[var(--text-2)] shrink-0" />
+                <span className="text-[14.5px] font-semibold text-[var(--text)] flex-1">
+                  {moreActionPick.watched ? "Mark as Unwatched" : "Mark Watched Together"}
+                </span>
+              </button>
+
+              <button
+                id="blend-pick-action-remove"
+                type="button"
+                disabled={busyAction === `rmpick-${moreActionPick.id}`}
+                onClick={() => {
+                  const target = moreActionPick;
+                  setMoreActionPick(null);
+                  handleRemovePick(target);
+                }}
+                className="w-full min-h-[48px] px-4 rounded-[16px] bg-rose-500/[0.10] hover:bg-rose-500/[0.16] flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99] disabled:opacity-50"
+              >
+                <Trash2 className="w-4.5 h-4.5 text-[#d70015] dark:text-[#ff453a] shrink-0" />
+                <span className="text-[14.5px] font-semibold text-[#d70015] dark:text-[#ff453a] flex-1">
+                  Remove from Together
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

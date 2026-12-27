@@ -12,6 +12,7 @@ import type { WatchlistMovie, TimelinePeriod, AppMode } from "../types";
 import type { TvProgressMap } from "../lib/storage";
 import { getPosterUrl } from "../lib/api";
 import { DatePickerPopover } from "./DatePickerPopover";
+import { WatchedTogetherBadge } from "./WatchedTogetherBadge";
 
 function checkIsAnime(item: WatchlistMovie): boolean {
   const genres = item.genres || [];
@@ -450,18 +451,25 @@ export function WatchedTimelineView({
                                   e.stopPropagation();
                                   onRateClick(item, item.rating || 5);
                                 }}
-                                className="inline-flex items-center gap-1 h-[24px] px-1.5 -mr-1.5 rounded-lg text-[13px] font-semibold transition-colors hover:bg-[var(--brand-soft)] active:scale-95 cursor-pointer shrink-0 tabular-nums"
-                                style={{
-                                  color: item.rating ? "var(--text)" : "var(--text-3)",
-                                }}
-                                title="Click to edit rating"
+                                className={`relative inline-flex items-center gap-1 h-[24px] px-2 -mr-1.5 rounded-full text-[12.5px] font-semibold transition-colors active:scale-95 cursor-pointer shrink-0 tabular-nums ${
+                                  item.rating
+                                    ? "text-[var(--text)] hover:bg-[var(--brand-soft)]"
+                                    : "bg-rose-500/12 text-rose-600 dark:bg-rose-400/16 dark:text-rose-400 hover:bg-rose-500/18"
+                                }`}
+                                title={item.rating ? "Click to edit rating" : "Add your rating & details"}
                               >
+                                {!item.rating && (
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
                                 <Star
                                   className="w-3.5 h-3.5 shrink-0"
                                   style={
                                     item.rating
                                       ? { fill: "var(--brand)", color: "var(--brand)" }
-                                      : { color: "var(--text-3)" }
+                                      : undefined
                                   }
                                 />
                                 <span>{item.rating ? item.rating : "Rate"}</span>
@@ -513,6 +521,14 @@ export function WatchedTimelineView({
                                 compact={true}
                                 appMode={appMode}
                               />
+
+                              {item.watched_with_name && (
+                                <WatchedTogetherBadge
+                                  name={item.watched_with_name}
+                                  photo={item.watched_with_photo}
+                                  size="xs"
+                                />
+                              )}
 
                               {isTv && (
                                 <button
@@ -677,18 +693,25 @@ export function WatchedTimelineView({
                                   e.stopPropagation();
                                   onRateClick(item, item.rating || 5);
                                 }}
-                                className="inline-flex items-center gap-1 h-[22px] px-1.5 -mr-1.5 rounded-lg text-[13px] font-semibold cursor-pointer shrink-0 tabular-nums active:scale-95 transition-colors hover:bg-[var(--brand-soft)]"
-                                style={{
-                                  color: item.rating ? "var(--text)" : "var(--text-3)",
-                                }}
-                                title="Click to edit rating"
+                                className={`relative inline-flex items-center gap-1 h-[22px] px-2 -mr-1 rounded-full text-[12px] font-semibold cursor-pointer shrink-0 tabular-nums active:scale-95 transition-colors ${
+                                  item.rating
+                                    ? "text-[var(--text)] hover:bg-[var(--brand-soft)]"
+                                    : "bg-rose-500/12 text-rose-600 dark:bg-rose-400/16 dark:text-rose-400 hover:bg-rose-500/18"
+                                }`}
+                                title={item.rating ? "Click to edit rating" : "Add your rating & details"}
                               >
+                                {!item.rating && (
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
                                 <Star
                                   className="w-3.5 h-3.5 shrink-0"
                                   style={
                                     item.rating
                                       ? { fill: "var(--brand)", color: "var(--brand)" }
-                                      : { color: "var(--text-3)" }
+                                      : undefined
                                   }
                                 />
                                 <span>{item.rating ? item.rating : "Rate"}</span>
@@ -732,6 +755,15 @@ export function WatchedTimelineView({
                                 compact={true}
                                 appMode={appMode}
                               />
+
+                              {item.watched_with_name && (
+                                <WatchedTogetherBadge
+                                  name={item.watched_with_name}
+                                  photo={item.watched_with_photo}
+                                  showLabel={false}
+                                  size="xs"
+                                />
+                              )}
 
                               {isTv && (
                                 <button

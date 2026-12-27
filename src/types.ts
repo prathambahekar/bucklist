@@ -141,6 +141,8 @@ export interface WatchlistMovie {
   watched_date: string | null;
   watched_source?: "ott" | "theatre" | "other" | string;
   watched_platform?: string | null;
+  watched_with_name?: string | null;
+  watched_with_photo?: string | null;
   rating: number | null;
   created_at: string;
   metacritic?: number | null;

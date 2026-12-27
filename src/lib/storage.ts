@@ -554,6 +554,8 @@ function sanitizeMovieItem(item: any): WatchlistMovie | null {
   const watchedDate = item.watched_date ? String(item.watched_date) : null;
   const watchedSource = typeof item.watched_source === "string" ? item.watched_source : undefined;
   const watchedPlatform = typeof item.watched_platform === "string" ? item.watched_platform : null;
+  const watchedWithName = typeof item.watched_with_name === "string" ? item.watched_with_name : null;
+  const watchedWithPhoto = typeof item.watched_with_photo === "string" ? item.watched_with_photo : null;
   const rating = typeof item.rating === "number" ? Math.max(0, Math.min(10, item.rating)) : null;
   const priority = normalizePriority(item.priority);
   const createdAt = typeof item.created_at === "string" ? item.created_at : new Date().toISOString();
@@ -572,6 +574,8 @@ function sanitizeMovieItem(item: any): WatchlistMovie | null {
     watched_date: watchedDate,
     watched_source: watchedSource,
     watched_platform: watchedPlatform,
+    watched_with_name: watchedWithName,
+    watched_with_photo: watchedWithPhoto,
     rating,
     created_at: createdAt,
   };

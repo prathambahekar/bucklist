@@ -368,7 +368,8 @@ export async function addBlendPick(
 export async function toggleBlendPickWatched(
   blendId: string,
   pickId: string,
-  watched: boolean
+  watched: boolean,
+  watchedDateOverride?: string | null
 ): Promise<void> {
   const path = `blends/${blendId}/picks/${pickId}`;
   try {
@@ -376,7 +377,9 @@ export async function toggleBlendPickWatched(
       doc(db, "blends", blendId, "picks", pickId),
       {
         watched,
-        watchedDate: watched ? new Date().toISOString().slice(0, 10) : null,
+        watchedDate: watched
+          ? clampString(watchedDateOverride || new Date().toISOString().slice(0, 10), 40)
+          : null,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -520,4 +523,24 @@ export function subscribeToBlendDetails(
     unsubSnaps();
     unsubPicks();
   };
+}
+
+export function subscribeToBlendPicks(
+  blendId: string,
+  onPicks: (picks: BlendPick[]) => void
+): () => void {
+  const picksQuery = query(
+    collection(db, "blends", blendId, "picks"),
+    where("blendId", "==", blendId),
+    limit(MAX_PICKS)
+  );
+  return onSnapshot(
+    picksQuery,
+    (snap) => {
+      const items: BlendPick[] = [];
+      snap.forEach((d) => items.push(d.data() as BlendPick));
+      onPicks(items);
+    },
+    () => {}
+  );
 }

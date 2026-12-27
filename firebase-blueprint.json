@@ -117,6 +117,16 @@
           "maxLength": 120,
           "description": "Platform or storefront used when watched or played."
         },
+        "watched_with_name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional display name of the friend watched or played together with via Blend."
+        },
+        "watched_with_photo": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional avatar URL of the friend watched or played together with via Blend."
+        },
         "rating": {
           "type": "number",
           "description": "User rating from 0 to 5."

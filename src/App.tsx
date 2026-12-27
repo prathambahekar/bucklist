@@ -46,6 +46,7 @@ import {
   getLocalWatchlist,
   saveLocalWatchlist,
   getLocalGamesWatchlist,
+  saveLocalGamesWatchlist,
   getLocalWatchlistForMode,
   saveLocalWatchlistForMode,
   getLocalAppMode,
@@ -84,6 +85,7 @@ import { WatchVenuePopover, WatchVenueType } from "./components/WatchVenuePopove
 import { SettingsView } from "./components/SettingsView";
 import { BlendView } from "./components/BlendView";
 import { WatchedTimelineView } from "./components/WatchedTimelineView";
+import { WatchedTogetherBadge } from "./components/WatchedTogetherBadge";
 import { SearchAddDrawer } from "./components/SearchAddDrawer";
 import { UniversalSearchDrawer } from "./components/UniversalSearchDrawer";
 import { SetPriorityModal } from "./components/SetPriorityModal";
@@ -125,7 +127,13 @@ import {
   syncTvProgressToCloud,
   type SyncStatus,
 } from "./lib/firebaseSync";
-import { syncMySnapshotToAllBlends } from "./lib/firebaseBlend";
+import {
+  syncMySnapshotToAllBlends,
+  toggleBlendPickWatched,
+  subscribeToMyBlends,
+  subscribeToBlendPicks,
+  getBlendPartnerInfo,
+} from "./lib/firebaseBlend";
 
 function getLocalTodayString(): string {
   const d = new Date();
@@ -244,6 +252,7 @@ export default function App() {
 
   // Modal states
   const [watchedModalMovie, setWatchedModalMovie] = useState<WatchlistMovie | null>(null);
+  const pendingTogetherWatchedRef = useRef<{ blendId: string; pickId: string } | null>(null);
   const [userRating, setUserRating] = useState<number>(5);
   const [userWatchedDate, setUserWatchedDate] = useState<string>(() =>
     getLocalTodayString()
@@ -252,6 +261,8 @@ export default function App() {
   const [userWatchedPlatform, setUserWatchedPlatform] = useState<string>("");
   const [userHoursPlayed, setUserHoursPlayed] = useState<string>("");
   const [userPlayStatus, setUserPlayStatus] = useState<GamePlayStatus>("beaten");
+  const [blendPartners, setBlendPartners] = useState<{ id: string; name: string; photo: string }[]>([]);
+  const [userWatchedWith, setUserWatchedWith] = useState<{ name: string; photo: string } | null>(null);
   const [detailMovie, setDetailMovie] = useState<WatchlistMovie | SearchResult | null>(null);
   const [genreModalOpen, setGenreModalOpen] = useState(false);
   const [detailExtraLoading, setDetailExtraLoading] = useState(false);
@@ -616,6 +627,166 @@ export default function App() {
     };
   }, [user, movies, watched]);
 
+  // Keep accepted Blend partners available for "Watched with" tagging
+  useEffect(() => {
+    if (!user) {
+      setBlendPartners([]);
+      return;
+    }
+    const unsub = subscribeToMyBlends(
+      user,
+      (list) => {
+        const partners = list
+          .filter((b) => b.status === "accepted")
+          .map((b) => {
+            const p = getBlendPartnerInfo(b, user.uid);
+            const rawName = (p.name || "").trim();
+            const niceName =
+              rawName && !rawName.includes(" ") && rawName === rawName.toLowerCase()
+                ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
+                : rawName || "Friend";
+            return { id: b.id, name: niceName, photo: p.photo || "" };
+          });
+        setBlendPartners(partners);
+      },
+      () => {}
+    );
+    return unsub;
+  }, [user?.uid, user?.email]);
+
+  // Auto-move any Together pick marked watched by partner into my Watched tab (unrated -> red mark)
+  useEffect(() => {
+    if (!user || blendPartners.length === 0) return;
+    const PROCESSED_KEY = "bucklist_synced_together_picks_v1";
+
+    const readProcessed = (): Set<string> => {
+      try {
+        const raw = localStorage.getItem(PROCESSED_KEY);
+        return new Set<string>(raw ? JSON.parse(raw) : []);
+      } catch {
+        return new Set<string>();
+      }
+    };
+
+    const writeProcessed = (set: Set<string>) => {
+      try {
+        const arr = Array.from(set).slice(-500);
+        localStorage.setItem(PROCESSED_KEY, JSON.stringify(arr));
+      } catch {
+        // ignore storage quota errors
+      }
+    };
+
+    const unsubs = blendPartners.map((partner) =>
+      subscribeToBlendPicks(partner.id, (picks) => {
+        const watchedPicks = picks.filter((p) => p.watched);
+        if (watchedPicks.length === 0) return;
+
+        const processed = readProcessed();
+        let processedDirty = false;
+        let cinemaItems: WatchlistMovie[] | null = null;
+        let gamingItems: WatchlistMovie[] | null = null;
+        let cinemaDirty = false;
+        let gamingDirty = false;
+        const newlyAddedForActiveMode: WatchlistMovie[] = [];
+
+        for (const pick of watchedPicks) {
+          const syncKey = `${partner.id}:${pick.id}:${pick.watchedDate || "1"}`;
+          if (processed.has(syncKey)) continue;
+
+          const isGamePick = pick.media_type === "game";
+          if (isGamePick) {
+            if (!gamingItems) gamingItems = getLocalGamesWatchlist();
+          } else {
+            if (!cinemaItems) cinemaItems = getLocalWatchlist();
+          }
+          const targetList = isGamePick ? gamingItems! : cinemaItems!;
+          const existingWatched = targetList.find(
+            (m) => m.tmdb_id === pick.tmdb_id && m.watched
+          );
+
+          processed.add(syncKey);
+          processedDirty = true;
+
+          if (existingWatched) {
+            // Already watched (e.g., the user who clicked & rated it)
+            continue;
+          }
+
+          const existingToWatch = targetList.find(
+            (m) => m.tmdb_id === pick.tmdb_id && !m.watched
+          );
+
+          const promoted: WatchlistMovie = existingToWatch
+            ? {
+                ...existingToWatch,
+                watched: true,
+                watched_date: pick.watchedDate || getLocalTodayString(),
+                rating: null,
+                watched_with_name: partner.name,
+                watched_with_photo: partner.photo || null,
+                play_status: isGamePick ? "beaten" : existingToWatch.play_status,
+              }
+            : {
+                id: "wl_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6),
+                tmdb_id: pick.tmdb_id,
+                title: pick.title,
+                poster_path: pick.poster_path,
+                release_year: pick.release_year,
+                media_type: pick.media_type,
+                genres: pick.genres || [],
+                platforms: isGamePick
+                  ? cleanGamePlatformsList(pick.platforms || [])
+                  : normalizePlatformsList(pick.platforms || []),
+                watched: true,
+                watched_date: pick.watchedDate || getLocalTodayString(),
+                watched_with_name: partner.name,
+                watched_with_photo: partner.photo || null,
+                rating: null,
+                created_at: new Date().toISOString(),
+                play_status: isGamePick ? "beaten" : undefined,
+              };
+
+          const updatedList = [
+            promoted,
+            ...targetList.filter((m) => m.tmdb_id !== pick.tmdb_id),
+          ];
+
+          if (isGamePick) {
+            gamingItems = updatedList;
+            gamingDirty = true;
+          } else {
+            cinemaItems = updatedList;
+            cinemaDirty = true;
+          }
+
+          syncWatchlistItemToCloud(user.uid, promoted).catch(() => {});
+
+          if ((isGamePick && appMode === "gaming") || (!isGamePick && appMode === "cinema")) {
+            newlyAddedForActiveMode.push(promoted);
+          }
+        }
+
+        if (processedDirty) writeProcessed(processed);
+        if (cinemaDirty && cinemaItems) saveLocalWatchlist(cinemaItems);
+        if (gamingDirty && gamingItems) saveLocalGamesWatchlist(gamingItems);
+
+        if (newlyAddedForActiveMode.length > 0) {
+          const addedTmdbSet = new Set(newlyAddedForActiveMode.map((m) => m.tmdb_id));
+          setMovies((prev) => prev.filter((m) => !addedTmdbSet.has(m.tmdb_id)));
+          setWatched((prev) => [
+            ...newlyAddedForActiveMode,
+            ...prev.filter((m) => !addedTmdbSet.has(m.tmdb_id)),
+          ]);
+        }
+      })
+    );
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [user?.uid, blendPartners, appMode]);
+
   const handleSignIn = useCallback(async () => {
     const signedIn = await loginWithGoogle();
     if (signedIn) {
@@ -933,8 +1104,55 @@ export default function App() {
           : ""
       );
       setUserPlayStatus(movie.play_status === "dropped" ? "dropped" : "beaten");
+      setUserWatchedWith(
+        movie.watched_with_name
+          ? { name: movie.watched_with_name, photo: movie.watched_with_photo || "" }
+          : null
+      );
     },
     []
+  );
+
+  const handleMarkTogetherWatched = useCallback(
+    (
+      pick: BlendPick,
+      partnerInfo: { name: string; photo: string },
+      blendId: string
+    ) => {
+      pendingTogetherWatchedRef.current = { blendId, pickId: pick.id };
+      const current = getActiveWatchlist();
+      const existing = current.find((m) => m.tmdb_id === pick.tmdb_id);
+      const isGameItem = pick.media_type === "game" || appMode === "gaming";
+
+      const targetMovie: WatchlistMovie = existing
+        ? {
+            ...existing,
+            watched_with_name: partnerInfo.name,
+            watched_with_photo: partnerInfo.photo || null,
+          }
+        : {
+            id: "wl_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6),
+            tmdb_id: pick.tmdb_id,
+            title: pick.title,
+            poster_path: pick.poster_path,
+            release_year: pick.release_year,
+            media_type: pick.media_type,
+            genres: pick.genres || [],
+            platforms: isGameItem
+              ? cleanGamePlatformsList(pick.platforms || [])
+              : normalizePlatformsList(pick.platforms || []),
+            watched: false,
+            watched_date: getLocalTodayString(),
+            watched_with_name: partnerInfo.name,
+            watched_with_photo: partnerInfo.photo || null,
+            rating: 5,
+            created_at: new Date().toISOString(),
+            play_status: isGameItem ? "beaten" : undefined,
+          };
+
+      handleOpenWatchedModal(targetMovie, existing?.rating ?? 5);
+    },
+    [getActiveWatchlist, appMode, handleOpenWatchedModal]
   );
 
   const handleUpdateGameStatus = useCallback(
@@ -1035,6 +1253,8 @@ export default function App() {
       rating: userRating,
       watched_source: userWatchedVenue,
       watched_platform: finalPlatform,
+      watched_with_name: userWatchedWith?.name ?? null,
+      watched_with_photo: userWatchedWith?.name ? (userWatchedWith.photo || null) : null,
       platforms: updatedPlatforms,
       hours_played:
         isGameItem && !isNaN(parsedHours) && parsedHours >= 0
@@ -1048,8 +1268,14 @@ export default function App() {
       updatedMovie,
       ...prev.filter((m) => m.tmdb_id !== watchedModalMovie.tmdb_id),
     ]);
+    setDetailMovie((prev) =>
+      prev && prev.tmdb_id === watchedModalMovie.tmdb_id ? updatedMovie : prev
+    );
 
     setWatchedModalMovie(null);
+
+    const pendingTogether = pendingTogetherWatchedRef.current;
+    pendingTogetherWatchedRef.current = null;
 
     // Save to local storage
     const current = getActiveWatchlist();
@@ -1057,6 +1283,19 @@ export default function App() {
     const updatedList = [updatedMovie, ...filtered];
     saveActiveWatchlist(updatedList);
     syncItemIfSignedIn(updatedMovie);
+
+    if (pendingTogether) {
+      try {
+        await toggleBlendPickWatched(
+          pendingTogether.blendId,
+          pendingTogether.pickId,
+          true,
+          watchedDate
+        );
+      } catch {
+        // Keep personal watched save even if blend pick sync fails transiently
+      }
+    }
   }
 
   async function handleMarkSeriesWatched(series: WatchlistMovie, rating: number = 5) {
@@ -1809,6 +2048,15 @@ export default function App() {
                       {item.release_year}
                     </span>
                   )}
+
+                  {isWatchedTab && item.watched_with_name && (
+                    <WatchedTogetherBadge
+                      name={item.watched_with_name}
+                      photo={item.watched_with_photo}
+                      showLabel={false}
+                      size="xs"
+                    />
+                  )}
                 </div>
 
                 {/* Quiet Platform & Episode Line */}
@@ -1861,7 +2109,16 @@ export default function App() {
                   <Check className={`w-3.5 h-3.5 ${isSelected ? "stroke-[3]" : "opacity-50"}`} />
                 </button>
               ) : (
-                <ChevronRight className="w-4 h-4 text-[var(--text-3)]/45 group-hover:text-[var(--text-2)] group-hover:translate-x-0.5 transition-all shrink-0" />
+                <div className="flex items-center gap-2 shrink-0">
+                  {isWatchedTab && !item.rating && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-rose-500 shrink-0"
+                      title="Add your rating & details"
+                      aria-label="Needs rating"
+                    />
+                  )}
+                  <ChevronRight className="w-4 h-4 text-[var(--text-3)]/45 group-hover:text-[var(--text-2)] group-hover:translate-x-0.5 transition-all shrink-0" />
+                </div>
               )}
             </div>
           </div>
@@ -2019,6 +2276,14 @@ export default function App() {
                   </span>
                 )}
 
+                {isWatchedTab && item.watched_with_name && (
+                  <WatchedTogetherBadge
+                    name={item.watched_with_name}
+                    photo={item.watched_with_photo}
+                    size="xs"
+                  />
+                )}
+
                 {isWatchedTab && item.watched_date && (
                   <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-[var(--surface2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08] text-[10.5px] font-medium text-[var(--text-2)] tabular-nums ml-auto hidden sm:inline-flex leading-none whitespace-nowrap">
                     <Calendar className="w-2.5 h-2.5 text-[var(--brand-text)] shrink-0" />
@@ -2101,16 +2366,27 @@ export default function App() {
                         e.stopPropagation();
                         handleOpenWatchedModal(item, item.rating || 5);
                       }}
-                      className="inline-flex items-center gap-1.5 h-[30px] bg-[var(--brand-soft)] hover:opacity-90 px-3 rounded-full transition-all active:scale-95 cursor-pointer"
-                      title="Click to edit rating & date"
+                      className={`inline-flex items-center gap-1.5 h-[30px] hover:opacity-90 px-3 rounded-full transition-all active:scale-95 cursor-pointer ${
+                        item.rating
+                          ? "bg-[var(--brand-soft)]"
+                          : "bg-rose-500/12 text-rose-600 dark:bg-rose-400/16 dark:text-rose-400 ring-1 ring-inset ring-rose-500/25"
+                      }`}
+                      title={item.rating ? "Click to edit rating & date" : "Add your rating & details"}
                     >
-                      <StarRating
-                        value={item.rating || 0}
-                        readOnly={true}
-                        size="xs"
-                        allowHalf={true}
-                        showValueText={true}
-                      />
+                      {item.rating ? (
+                        <StarRating
+                          value={item.rating}
+                          readOnly={true}
+                          size="xs"
+                          allowHalf={true}
+                          showValueText={true}
+                        />
+                      ) : (
+                        <>
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" aria-hidden="true" />
+                          <span className="text-[11.5px] font-semibold leading-none">Add Rating</span>
+                        </>
+                      )}
                     </button>
 
                     <div className="flex items-center gap-1.5">
@@ -2277,6 +2553,7 @@ export default function App() {
             onSignIn={handleSignIn}
             onAddToMyWatchlist={handleAddFromBlend}
             onOpenDetail={handleOpenDetailFromBlend}
+            onMarkTogetherWatched={handleMarkTogetherWatched}
           />
         ) : (
           <>
@@ -2833,13 +3110,44 @@ export default function App() {
                                     <span>{formatHumanDate(isDetailInWatched.watched_date, { short: false })}</span>
                                   </span>
                                 )}
+                                {isDetailInWatched.watched_with_name ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
+                                    className="cursor-pointer transition-transform active:scale-95"
+                                    title="Change who you watched with"
+                                  >
+                                    <WatchedTogetherBadge
+                                      name={isDetailInWatched.watched_with_name}
+                                      photo={isDetailInWatched.watched_with_photo}
+                                      size="sm"
+                                    />
+                                  </button>
+                                ) : blendPartners.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
+                                    className="inline-flex items-center gap-1 h-[26px] text-xs font-medium text-[var(--text-2)] bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] px-2.5 rounded-full transition-colors cursor-pointer leading-none"
+                                    title="Mark as watched together"
+                                  >
+                                    <Users className="w-3 h-3 shrink-0" />
+                                    <span>With?</span>
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
-                                  className="inline-flex items-center gap-1 h-[26px] text-xs font-semibold text-[var(--brand-text)] bg-[var(--brand-soft)] hover:brightness-95 px-2.5 rounded-full transition-all cursor-pointer leading-none"
+                                  className={`inline-flex items-center gap-1.5 h-[26px] text-xs font-semibold hover:brightness-95 px-2.5 rounded-full transition-all cursor-pointer leading-none ${
+                                    isDetailInWatched.rating
+                                      ? "text-[var(--brand-text)] bg-[var(--brand-soft)]"
+                                      : "bg-rose-500/14 text-rose-600 dark:bg-rose-400/18 dark:text-rose-400 ring-1 ring-inset ring-rose-500/25"
+                                  }`}
                                 >
+                                  {!isDetailInWatched.rating && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" aria-hidden="true" />
+                                  )}
                                   <Edit3 className="w-3 h-3" />
-                                  <span>Edit Rating</span>
+                                  <span>{isDetailInWatched.rating ? "Edit Rating" : "Add Details"}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -3299,7 +3607,10 @@ export default function App() {
         <div
           id="mark-watched-modal-backdrop"
           className="fixed inset-0 bg-black/45 dark:bg-black/75 backdrop-blur-md z-[100] flex flex-col justify-end sm:items-center sm:justify-center p-0 sm:p-4 transition-opacity duration-200"
-          onClick={() => setWatchedModalMovie(null)}
+          onClick={() => {
+            pendingTogetherWatchedRef.current = null;
+            setWatchedModalMovie(null);
+          }}
         >
           <div
             id="mark-watched-modal"
@@ -3315,9 +3626,18 @@ export default function App() {
                   ? "Rate & Mark Played"
                   : "Rate & Mark Watched"}
               </h3>
-              <p className="text-sm text-[var(--text-3)] mt-1 mb-4 truncate">
+              <p className="text-sm text-[var(--text-3)] mt-1 mb-3 truncate">
                 {watchedModalMovie.title}
               </p>
+              {userWatchedWith?.name && (
+                <div className="flex items-center justify-center mb-2">
+                  <WatchedTogetherBadge
+                    name={userWatchedWith.name}
+                    photo={userWatchedWith.photo}
+                    size="sm"
+                  />
+                </div>
+              )}
             </div>
             <div className="px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
 
@@ -3365,6 +3685,66 @@ export default function App() {
                 }}
               />
             </div>
+
+            {blendPartners.length > 0 && (
+              <div className="mb-5 flex flex-col items-center gap-2">
+                <span className="text-[11.5px] font-medium text-[var(--text-3)]">
+                  {appMode === "gaming" ? "Played with" : "Watched with"}
+                </span>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setUserWatchedWith(null)}
+                    className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                      !userWatchedWith
+                        ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-sm"
+                        : "bg-[var(--surface2)]/75 hover:bg-[var(--surface2)] text-[var(--text-2)]"
+                    }`}
+                  >
+                    Just me
+                  </button>
+                  {blendPartners.map((p) => {
+                    const selected =
+                      userWatchedWith?.name?.toLowerCase() === p.name.toLowerCase();
+                    const firstName = p.name.split(" ")[0] || p.name;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() =>
+                          setUserWatchedWith(selected ? null : { name: p.name, photo: p.photo })
+                        }
+                        className={`inline-flex items-center gap-1.5 min-h-[34px] pl-1.5 pr-3 rounded-full text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                          selected
+                            ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-sm"
+                            : "bg-[var(--surface2)]/75 hover:bg-[var(--surface2)] text-[var(--text-2)]"
+                        }`}
+                      >
+                        {p.photo ? (
+                          <img
+                            src={p.photo}
+                            alt={firstName}
+                            referrerPolicy="no-referrer"
+                            className="w-5 h-5 rounded-full object-cover shrink-0"
+                          />
+                        ) : (
+                          <span
+                            className={`w-5 h-5 rounded-full text-[10px] font-bold inline-flex items-center justify-center shrink-0 ${
+                              selected
+                                ? "bg-black/15 text-[var(--brand-fg)]"
+                                : "bg-[var(--surface3)] text-[var(--text)]"
+                            }`}
+                          >
+                            {firstName.charAt(0).toUpperCase()}
+                          </span>
+                        )}
+                        <span className="truncate max-w-[100px]">{firstName}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {(appMode === "gaming" || watchedModalMovie.media_type === "game") && (
               <div className="mb-6 flex flex-col items-center gap-3">
@@ -3423,7 +3803,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setWatchedModalMovie(null)}
+                onClick={() => {
+                  pendingTogetherWatchedRef.current = null;
+                  setWatchedModalMovie(null);
+                }}
                 className="w-full min-h-[40px] py-2 rounded-full text-[var(--text-3)] hover:text-[var(--text)] text-xs font-medium transition-colors cursor-pointer"
               >
                 Cancel

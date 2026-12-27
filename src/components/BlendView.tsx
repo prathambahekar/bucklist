@@ -15,10 +15,12 @@ import {
   CheckCircle2,
   Mail,
   ChevronRight,
+  ChevronLeft,
   LogIn,
-  Layers,
-  User as UserIcon,
-  Bookmark,
+  UserRound,
+  MoreHorizontal,
+  Clapperboard,
+  Gamepad2,
 } from "lucide-react";
 import { getPosterUrl } from "../lib/api";
 import {
@@ -56,6 +58,11 @@ interface BlendViewProps {
   onSignIn: () => Promise<void>;
   onAddToMyWatchlist: (item: BlendSnapshotItem | BlendPick) => Promise<void> | void;
   onOpenDetail: (item: BlendSnapshotItem | BlendPick) => void;
+  onMarkTogetherWatched?: (
+    pick: BlendPick,
+    partner: { name: string; photo: string },
+    blendId: string
+  ) => void;
 }
 
 type BlendSection = "matches" | "together" | "friend" | "yours";
@@ -86,7 +93,7 @@ function Avatar({
 
   const sizeClass =
     size === "lg"
-      ? "w-12 h-12 text-[15px]"
+      ? "w-10 h-10 sm:w-12 sm:h-12 text-[13px] sm:text-[15px]"
       : size === "sm"
       ? "w-7 h-7 text-[11px]"
       : "w-9 h-9 text-[12px]";
@@ -150,13 +157,14 @@ export function BlendView({
   onSignIn,
   onAddToMyWatchlist,
   onOpenDetail,
+  onMarkTogetherWatched,
 }: BlendViewProps) {
   const [blends, setBlends] = useState<BlendRecord[]>([]);
   const [loadingBlends, setLoadingBlends] = useState(false);
   const [activeBlendId, setActiveBlendId] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<Record<string, BlendSnapshot>>({});
   const [picks, setPicks] = useState<BlendPick[]>([]);
-  const [section, setSection] = useState<BlendSection>("matches");
+  const [section, setSection] = useState<BlendSection>("together");
 
   // Modals / sheets
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -165,10 +173,35 @@ export function BlendView({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [confirmRemoveBlend, setConfirmRemoveBlend] = useState<BlendRecord | null>(null);
   const [pickedTonight, setPickedTonight] = useState<BlendSnapshotItem | BlendPick | null>(null);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   // Feedback toast
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const autoSyncedBlendRef = useRef<string | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Dismiss More menu on outside click, Escape, or blend switch
+  useEffect(() => {
+    setShowMoreMenu(false);
+  }, [activeBlendId]);
+
+  useEffect(() => {
+    if (!showMoreMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowMoreMenu(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [showMoreMenu]);
 
   const isGaming = appMode === "gaming";
   const myUid = user?.uid || "";
@@ -220,7 +253,8 @@ export function BlendView({
     [blends, myUid]
   );
 
-  // Keep activeBlendId pointing at an accepted blend (or initialBlendId from URL)
+  // Only auto-open a blend when arriving via an explicit ?blend=<id> invite link.
+  // Otherwise let the user pick which blend to open first.
   useEffect(() => {
     if (initialBlendId && blends.some((b) => b.id === initialBlendId)) {
       const target = blends.find((b) => b.id === initialBlendId);
@@ -231,12 +265,8 @@ export function BlendView({
       return;
     }
 
-    if (acceptedBlends.length === 0) {
+    if (activeBlendId && !acceptedBlends.some((b) => b.id === activeBlendId)) {
       setActiveBlendId(null);
-      return;
-    }
-    if (!activeBlendId || !acceptedBlends.some((b) => b.id === activeBlendId)) {
-      setActiveBlendId(acceptedBlends[0].id);
     }
   }, [acceptedBlends, activeBlendId, blends, initialBlendId, onConsumeInitialBlendId]);
 
@@ -455,7 +485,20 @@ export function BlendView({
         showToast("Removed from Together.");
       } else {
         await addBlendPick(user, activeBlend.id, item);
-        showToast("Added to Together.");
+        const friendWatched = friendWatchedTmdbSet.has(item.tmdb_id);
+        const iWatched = myWatchedTmdbSet.has(item.tmdb_id);
+        const friendFirst = partner
+          ? formatDisplayName(partner.name.split(" ")[0] || "Friend")
+          : "Friend";
+        if (iWatched && friendWatched) {
+          showToast(`Added · You & ${friendFirst} already watched this.`);
+        } else if (friendWatched) {
+          showToast(`Added · ${friendFirst} already watched this.`);
+        } else if (iWatched) {
+          showToast("Added · You already watched this.");
+        } else {
+          showToast("Added to Together.");
+        }
       }
     } catch {
       showToast("Could not update Together list.", "err");
@@ -466,6 +509,17 @@ export function BlendView({
 
   const handleTogglePickWatched = async (pick: BlendPick) => {
     if (!activeBlend) return;
+    if (!pick.watched && partner && onMarkTogetherWatched) {
+      onMarkTogetherWatched(
+        pick,
+        {
+          name: formatDisplayName(partner.name),
+          photo: partner.photo || "",
+        },
+        activeBlend.id
+      );
+      return;
+    }
     setBusyAction(`watched-${pick.id}`);
     try {
       await toggleBlendPickWatched(activeBlend.id, pick.id, !pick.watched);
@@ -501,12 +555,28 @@ export function BlendView({
   };
 
   const handlePickForTonight = () => {
+    const isFreshForBoth = (tmdbId: number) =>
+      !myWatchedTmdbSet.has(tmdbId) && !friendWatchedTmdbSet.has(tmdbId);
+
     const unwatchedTogether = modePicks.filter((p) => !p.watched);
+    const freshTogether = unwatchedTogether.filter((p) => isFreshForBoth(p.tmdb_id));
+    const freshMatches = sharedMatches
+      .map((m) => m.item)
+      .filter((i) => isFreshForBoth(i.tmdb_id));
+    const freshFriend = friendToWatchItems.filter((i) => isFreshForBoth(i.tmdb_id));
+    const freshMine = myToWatchItems.filter((i) => isFreshForBoth(i.tmdb_id));
+
     const pool: (BlendSnapshotItem | BlendPick)[] =
-      unwatchedTogether.length > 0
+      freshTogether.length > 0
+        ? freshTogether
+        : freshMatches.length > 0
+        ? freshMatches
+        : freshFriend.length > 0
+        ? freshFriend
+        : freshMine.length > 0
+        ? freshMine
+        : unwatchedTogether.length > 0
         ? unwatchedTogether
-        : sharedMatches.length > 0
-        ? sharedMatches.map((m) => m.item)
         : friendToWatchItems.filter((i) => !myWatchedTmdbSet.has(i.tmdb_id));
 
     if (pool.length === 0) {
@@ -679,8 +749,8 @@ export function BlendView({
 
   return (
     <div id="blend-view" className="w-full max-w-3xl mx-auto py-1 sm:py-2 pb-28 animate-in fade-in duration-200">
-      {/* Floating New Blend Action Button (icon-only on mobile) */}
-      {!showInviteModal && !pickedTonight && !confirmRemoveBlend && (
+      {/* Floating New Blend Action Button (shown on picker/empty view, icon-only on mobile) */}
+      {!activeBlend && !showInviteModal && !pickedTonight && !confirmRemoveBlend && (
         <button
           id="blend-new-invite-btn"
           type="button"
@@ -728,8 +798,8 @@ export function BlendView({
         </div>
       )}
 
-      {/* Incoming Pending Invites */}
-      {incomingInvites.length > 0 && (
+      {/* Incoming Pending Invites (shown on picker hub) */}
+      {!activeBlend && incomingInvites.length > 0 && (
         <section className="mb-6 space-y-2">
           <h3 className="text-[13px] font-medium text-[var(--text-3)] px-4">
             Invites
@@ -780,8 +850,8 @@ export function BlendView({
         </section>
       )}
 
-      {/* Sent Pending Invites */}
-      {sentInvites.length > 0 && (
+      {/* Sent Pending Invites (shown on picker hub) */}
+      {!activeBlend && sentInvites.length > 0 && (
         <section className="mb-6 space-y-2">
           <h3 className="text-[13px] font-medium text-[var(--text-3)] px-4">
             Pending
@@ -867,129 +937,190 @@ export function BlendView({
         </div>
       )}
 
+      {/* Blend Picker Hub (first view to choose which blend to open) */}
+      {!loadingBlends && acceptedBlends.length > 0 && !activeBlend && (
+        <section className="space-y-2.5">
+          <h3 className="text-[13px] font-medium text-[var(--text-3)] px-4">
+            Your blends
+          </h3>
+          <div className="apple-inset-group rounded-[24px] p-1.5 sm:p-2 space-y-1 overflow-hidden">
+            {acceptedBlends.map((b) => {
+              const p = getBlendPartnerInfo(b, myUid);
+              const partnerLabel = formatDisplayName(p.name);
+              return (
+                <button
+                  key={b.id}
+                  id={`blend-select-${b.id}`}
+                  type="button"
+                  onClick={() => {
+                    setSection("together");
+                    setActiveBlendId(b.id);
+                  }}
+                  className="w-full px-3 sm:px-4 py-3.5 rounded-[18px] flex items-center justify-between gap-3.5 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.045] active:scale-[0.99] transition-all cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <div className="flex items-center -space-x-2.5 shrink-0">
+                      <Avatar src={user.photoURL} name={myDisplayName} size="lg" accent />
+                      <Avatar src={p.photo} name={partnerLabel} size="lg" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[16px] sm:text-[17px] font-bold tracking-[-0.02em] text-[var(--text)] truncate leading-snug">
+                        You &amp; {partnerLabel}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[var(--text-3)]/70 group-hover:text-[var(--text)] group-hover:translate-x-0.5 transition-all shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Active Blend View */}
       {acceptedBlends.length > 0 && activeBlend && partner && (
-        <div className="space-y-5">
-          {/* Friend Switcher (when 2+ blends exist) */}
-          {acceptedBlends.length > 1 && (
-            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
-              {acceptedBlends.map((b) => {
-                const p = getBlendPartnerInfo(b, myUid);
-                const selected = b.id === activeBlend.id;
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => setActiveBlendId(b.id)}
-                    className={`inline-flex items-center gap-2 min-h-[40px] pl-1.5 pr-3.5 rounded-full text-[13px] font-medium transition-all cursor-pointer shrink-0 ${
-                      selected
-                        ? "bg-[var(--brand)] text-[var(--brand-fg)] font-semibold"
-                        : "bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)]"
-                    }`}
-                  >
-                    <Avatar src={p.photo} name={p.name} size="sm" />
-                    <span className="truncate max-w-[140px]">{p.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+        <div className="space-y-4 sm:space-y-5">
+          {/* Active Blend Summary Card (Minimal, Mobile-First, No Split Lines) */}
+          <div className="apple-inset-group rounded-[26px] p-4 sm:p-6">
+            <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
+                <button
+                  id="blend-back-to-list-btn"
+                  type="button"
+                  onClick={() => setActiveBlendId(null)}
+                  className="h-9 w-9 rounded-full flex items-center justify-center bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)] transition-colors cursor-pointer active:scale-95 shrink-0"
+                  title="Back to blends"
+                  aria-label="Back to blends"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
 
-          {/* Active Blend Summary Card (Minimal, No Split Lines) */}
-          <div className="apple-inset-group rounded-[26px] p-5 sm:p-6">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="flex items-center -space-x-3 shrink-0">
+                <div className="flex items-center -space-x-2.5 sm:-space-x-3 shrink-0">
                   <Avatar src={user.photoURL} name={myDisplayName} size="lg" accent />
                   <Avatar src={partner.photo} name={formatDisplayName(partner.name)} size="lg" />
                 </div>
 
-                <h3 className="text-[19px] sm:text-[21px] font-bold tracking-[-0.025em] text-[var(--text)] truncate leading-tight">
-                  You &amp; {formatDisplayName(partner.name)}
-                </h3>
+                <div className="min-w-0 flex flex-col justify-center">
+                  <span className="text-[12.5px] sm:text-[13px] font-medium text-[var(--text-3)] leading-tight">
+                    You &amp;
+                  </span>
+                  <h3 className="text-[18px] sm:text-[21px] font-bold tracking-[-0.025em] text-[var(--text)] truncate leading-tight">
+                    {formatDisplayName(partner.name)}
+                  </h3>
+                </div>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              {/* Compact Actions: Sync + More */}
+              <div className="flex items-center gap-1 shrink-0 relative" ref={moreMenuRef}>
                 <button
+                  id="blend-sync-btn"
                   type="button"
                   disabled={busyAction === "refresh"}
                   onClick={handleRefreshSync}
-                  className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-[var(--surface2)] transition-colors cursor-pointer disabled:opacity-50"
+                  className="h-9 w-9 rounded-full flex items-center justify-center bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)] transition-colors cursor-pointer active:scale-95 disabled:opacity-50"
                   title="Sync your watchlist"
                   aria-label="Sync your watchlist"
                 >
                   <RefreshCw className={`w-4 h-4 ${busyAction === "refresh" ? "animate-spin" : ""}`} />
                 </button>
+
                 <button
+                  id="blend-more-btn"
                   type="button"
-                  onClick={() => handleCopyInviteLink(activeBlend.id)}
-                  className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-[var(--surface2)] transition-colors cursor-pointer"
-                  title="Copy blend link"
-                  aria-label="Copy blend link"
+                  aria-haspopup="menu"
+                  aria-expanded={showMoreMenu}
+                  onClick={() => setShowMoreMenu((prev) => !prev)}
+                  className={`h-9 w-9 rounded-full flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+                    showMoreMenu
+                      ? "bg-[var(--surface2)] text-[var(--text)]"
+                      : "bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)]"
+                  }`}
+                  title="More options"
+                  aria-label="More options"
                 >
-                  <Link2 className="w-4 h-4" />
+                  <MoreHorizontal className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmRemoveBlend(activeBlend)}
-                  className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                  title="Remove blend"
-                  aria-label="Remove blend"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+
+                {showMoreMenu && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-11 z-30 w-52 rounded-[18px] bg-white dark:bg-[#1f1f23] p-1.5 shadow-[0_14px_38px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.06] dark:ring-white/[0.10] animate-in fade-in zoom-in-95 duration-150 origin-top-right"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        handleCopyInviteLink(activeBlend.id);
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-[12px] flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer text-left"
+                    >
+                      <Link2 className="w-4 h-4 text-[var(--text-3)] shrink-0" />
+                      <span>Copy blend link</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setInviteError(null);
+                        setShowInviteModal(true);
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-[12px] flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer text-left"
+                    >
+                      <Plus className="w-4 h-4 text-[var(--text-3)] shrink-0" />
+                      <span>Invite another friend</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setConfirmRemoveBlend(activeBlend);
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-[12px] flex items-center gap-2.5 text-[13.5px] font-medium text-[#d70015] dark:text-[#ff453a] hover:bg-rose-500/[0.08] transition-colors cursor-pointer text-left"
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0" />
+                      <span>Remove blend</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Chips & Pick Action Row (no divider line) */}
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSection("yours")}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.07] transition-all cursor-pointer active:scale-95 tabular-nums"
-                >
-                  <Bookmark className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                  <span className="font-semibold text-[var(--text)]">{myToWatchItems.length}</span>
-                  <span>yours</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSection("friend")}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.07] transition-all cursor-pointer active:scale-95 tabular-nums"
-                >
-                  <UserIcon className="w-3.5 h-3.5 text-[var(--text-3)] shrink-0" />
-                  <span className="font-semibold text-[var(--text)]">{friendToWatchItems.length}</span>
-                  <span>theirs</span>
-                </button>
-              </div>
-
+            {/* Pick for Tonight Primary Action */}
+            <div className="mt-4 sm:mt-5">
               <button
                 id="blend-pick-tonight-btn"
                 type="button"
                 onClick={handlePickForTonight}
-                className="inline-flex items-center gap-2 min-h-[36px] px-4 rounded-full text-[13px] font-semibold bg-[var(--surface2)] hover:bg-[var(--brand)] hover:text-[var(--brand-fg)] text-[var(--text)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] transition-all cursor-pointer active:scale-95"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-5 rounded-[16px] sm:rounded-full text-[13.5px] font-semibold bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] transition-all cursor-pointer active:scale-[0.98]"
               >
-                <Shuffle className="w-3.5 h-3.5" />
+                <Shuffle className="w-4 h-4 stroke-[2.25]" />
                 <span>Pick for Tonight</span>
               </button>
             </div>
           </div>
 
           {/* Segmented Section Tabs with Icons & Crisp Contrast */}
-          <div className="grid grid-cols-4 gap-1 p-1.5 rounded-[20px] sm:rounded-full bg-black/[0.06] dark:bg-[#141416] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.06]">
+          <div className="grid grid-cols-3 gap-1 p-1.5 rounded-[20px] sm:rounded-full bg-black/[0.06] dark:bg-[#141416] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.06]">
             {(
               [
-                { id: "matches", label: "Matches", count: sharedMatches.length, Icon: Layers },
                 { id: "together", label: "Together", count: modePicks.length, Icon: Heart },
                 {
                   id: "friend",
                   label: formatDisplayName(partner.name.split(" ")[0] || "Friend"),
                   count: friendToWatchItems.length,
-                  Icon: UserIcon,
+                  Icon: UserRound,
                 },
-                { id: "yours", label: "Yours", count: myToWatchItems.length, Icon: Bookmark },
+                {
+                  id: "yours",
+                  label: "Yours",
+                  count: myToWatchItems.length,
+                  Icon: isGaming ? Gamepad2 : Clapperboard,
+                },
               ] as const
             ).map(({ id, label, count, Icon }) => {
               const active = section === id;
@@ -999,23 +1130,34 @@ export function BlendView({
                   id={`blend-tab-${id}`}
                   type="button"
                   onClick={() => setSection(id)}
-                  className={`min-h-[48px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 rounded-[14px] sm:rounded-full flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-[11.5px] sm:text-[13px] font-semibold transition-all duration-200 cursor-pointer active:scale-[0.97] min-w-0 ${
+                  className={`min-h-[50px] sm:min-h-[40px] px-1.5 sm:px-3 py-1.5 rounded-[14px] sm:rounded-full flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-[11.5px] sm:text-[13px] font-semibold transition-all duration-200 cursor-pointer active:scale-[0.97] min-w-0 ${
                     active
-                      ? "bg-white dark:bg-[#2a2a2f] text-[var(--text)] shadow-[0_2px_8px_rgba(0,0,0,0.08)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.45)] ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.10]"
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_10px_rgba(0,0,0,0.18)]"
                       : "text-[var(--text-3)] hover:text-[var(--text-2)]"
                   }`}
                 >
-                  <Icon
-                    className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                      active ? "text-[var(--brand-text)]" : "opacity-75"
-                    } ${id === "together" && active ? "fill-current" : ""}`}
-                  />
+                  <div className="flex items-center justify-center gap-1">
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                        active ? "text-[var(--brand-fg)]" : "opacity-75"
+                      } ${id === "together" && active ? "fill-current" : ""}`}
+                    />
+                    {count > 0 && (
+                      <span
+                        className={`sm:hidden text-[10.5px] font-bold tabular-nums leading-none ${
+                          active ? "text-[var(--brand-fg)]/85" : "text-[var(--text-3)]/80"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    )}
+                  </div>
                   <span className="truncate max-w-full leading-tight">{label}</span>
                   {count > 0 && (
                     <span
-                      className={`hidden sm:inline text-[11px] tabular-nums leading-none px-1.5 py-0.5 rounded-full ${
+                      className={`hidden sm:inline text-[11px] font-bold tabular-nums leading-none px-1.5 py-0.5 rounded-full ${
                         active
-                          ? "bg-black/[0.06] dark:bg-white/[0.12] text-[var(--text-2)]"
+                          ? "bg-black/[0.14] text-[var(--brand-fg)]"
                           : "text-[var(--text-3)]/80"
                       }`}
                     >
@@ -1029,55 +1171,46 @@ export function BlendView({
 
           {/* Active Section List (Minimal, No Split Lines) */}
           <div className="apple-inset-group rounded-[24px] p-1.5 sm:p-2 space-y-0.5 overflow-hidden">
-            {section === "matches" &&
-              (sharedMatches.length === 0 ? (
-                <div className="px-6 py-12 text-center space-y-2">
-                  <p className="text-[15px] font-semibold text-[var(--text)]">
-                    No overlapping titles yet
-                  </p>
-                  <p className="text-[13px] text-[var(--text-3)] max-w-xs mx-auto leading-relaxed">
-                    {friendToWatchItems.length === 0
-                      ? `Waiting for ${formatDisplayName(partner.name)} to sync their ${isGaming ? "gaming" : "watch"} list.`
-                      : `Browse ${formatDisplayName(partner.name)}'s tab and add a title to match immediately.`}
-                  </p>
-                  {friendToWatchItems.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSection("friend")}
-                      className="mt-2 inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--brand-text)] cursor-pointer hover:underline"
-                    >
-                      <span>Explore {formatDisplayName(partner.name)}&apos;s list</span>
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ) : (
-                sharedMatches.map(({ item, myPriority, friendPriority }) => {
-                  const sub =
-                    myPriority === friendPriority
-                      ? `Both ${getPriorityLabel(myPriority, appMode)}`
-                      : `You: ${getPriorityLabel(myPriority, appMode)}`;
-                  return renderItemRow(item, {
-                    subtitle: sub,
-                    showPinBtn: true,
-                    highlightMatch: true,
-                  });
-                })
-              ))}
-
             {section === "together" &&
               (modePicks.length === 0 ? (
-                <div className="px-6 py-12 text-center space-y-2">
-                  <p className="text-[15px] font-semibold text-[var(--text)]">
-                    Your Together queue is empty
+                <div className="px-6 py-10 sm:py-12 flex flex-col items-center text-center">
+                  <div className="w-12 h-12 rounded-[16px] flex items-center justify-center mb-3.5 bg-rose-500/12 text-rose-500 dark:bg-rose-400/15 dark:text-rose-400">
+                    <Heart className="w-6 h-6" />
+                  </div>
+                  <p className="text-[16px] font-bold tracking-[-0.02em] text-[var(--text)]">
+                    Nothing saved together yet
                   </p>
-                  <p className="text-[13px] text-[var(--text-3)] max-w-xs mx-auto leading-relaxed">
-                    Tap the heart on any title in Matches, {formatDisplayName(partner.name)}&apos;s list, or Yours to save it for your next watch night.
+                  <p className="text-[13px] text-[var(--text-3)] max-w-[260px] sm:max-w-xs mt-1.5 leading-relaxed">
+                    Tap the heart on any title to queue it for your next {isGaming ? "game" : "watch"} night.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => setSection(friendToWatchItems.length > 0 ? "friend" : "yours")}
+                    className="mt-5 inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full text-[13px] font-semibold bg-[var(--surface2)] hover:brightness-95 dark:hover:brightness-115 text-[var(--text)] transition-all cursor-pointer active:scale-95"
+                  >
+                    <span>
+                      {friendToWatchItems.length > 0
+                        ? `Browse ${formatDisplayName(partner.name)}'s list`
+                        : "Pick from Yours"}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-[var(--brand-text)]" />
+                  </button>
                 </div>
               ) : (
                 modePicks.map((pick) => {
                   const poster = getPosterUrl(pick.poster_path);
+                  const friendFirst = formatDisplayName(partner.name.split(" ")[0] || "Friend");
+                  const iWatchedIndiv = myWatchedTmdbSet.has(pick.tmdb_id);
+                  const friendWatchedIndiv = friendWatchedTmdbSet.has(pick.tmdb_id);
+                  const watchedWarning =
+                    !pick.watched && (iWatchedIndiv || friendWatchedIndiv)
+                      ? iWatchedIndiv && friendWatchedIndiv
+                        ? "Both already watched"
+                        : friendWatchedIndiv
+                        ? `${friendFirst} already watched`
+                        : "You already watched"
+                      : null;
+
                   const meta = [
                     formatMediaTypeLabel(pick.media_type),
                     pick.release_year,
@@ -1097,14 +1230,21 @@ export function BlendView({
                         type="button"
                         disabled={busyAction === `watched-${pick.id}`}
                         onClick={() => handleTogglePickWatched(pick)}
-                        className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                        className={`group/chk w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-90 disabled:opacity-50 ${
                           pick.watched
-                            ? "bg-[var(--brand)] text-[var(--brand-fg)]"
-                            : "ring-1.5 ring-inset ring-[var(--border2)] hover:ring-[var(--brand)]"
+                            ? "bg-[var(--brand)] border-[1.5px] border-[var(--brand)] text-[var(--brand-fg)]"
+                            : "border-[1.5px] border-black/25 dark:border-white/35 bg-transparent hover:border-[var(--brand)] hover:bg-[var(--brand)]/12 text-[var(--brand-text)]"
                         }`}
+                        title={pick.watched ? "Mark unwatched" : "Mark watched together"}
                         aria-label={pick.watched ? "Mark unwatched" : "Mark watched together"}
                       >
-                        {pick.watched && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        {busyAction === `watched-${pick.id}` ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : pick.watched ? (
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        ) : (
+                          <Check className="w-3 h-3 stroke-[2.5] opacity-0 group-hover/chk:opacity-75 transition-opacity" />
+                        )}
                       </button>
 
                       <button
@@ -1129,6 +1269,12 @@ export function BlendView({
                           <p className="text-[12.5px] text-[var(--text-3)] mt-0.5 truncate">
                             {meta}
                           </p>
+                          {watchedWarning && (
+                            <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/14 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              {watchedWarning}
+                            </span>
+                          )}
                         </div>
                       </button>
 
@@ -1148,13 +1294,24 @@ export function BlendView({
 
             {section === "friend" &&
               (friendToWatchItems.length === 0 ? (
-                <div className="px-6 py-12 text-center space-y-2">
-                  <p className="text-[15px] font-semibold text-[var(--text)]">
-                    Nothing synced from {partner.name} yet
+                <div className="px-6 py-10 sm:py-12 flex flex-col items-center text-center">
+                  <div className="w-12 h-12 rounded-[16px] flex items-center justify-center mb-3.5 bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300">
+                    <UserRound className="w-6 h-6" />
+                  </div>
+                  <p className="text-[16px] font-bold tracking-[-0.02em] text-[var(--text)]">
+                    Nothing from {formatDisplayName(partner.name)} yet
                   </p>
-                  <p className="text-[13px] text-[var(--text-3)] max-w-xs mx-auto leading-relaxed">
-                    Once {partner.name} opens Blend Mode, their {isGaming ? "To Play" : "To Watch"} list will appear here automatically.
+                  <p className="text-[13px] text-[var(--text-3)] max-w-[260px] sm:max-w-xs mt-1.5 leading-relaxed">
+                    Share this blend link with {formatDisplayName(partner.name)} so their {isGaming ? "To Play" : "To Watch"} list syncs here automatically.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInviteLink(activeBlend.id)}
+                    className="mt-5 inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full text-[13px] font-semibold bg-[var(--surface2)] hover:brightness-95 dark:hover:brightness-115 text-[var(--text)] transition-all cursor-pointer active:scale-95"
+                  >
+                    <Link2 className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                    <span>Copy blend link</span>
+                  </button>
                 </div>
               ) : (
                 friendToWatchItems.map((item) => {
@@ -1175,12 +1332,25 @@ export function BlendView({
 
             {section === "yours" &&
               (myToWatchItems.length === 0 ? (
-                <div className="px-6 py-12 text-center space-y-1.5">
-                  <p className="text-[15px] font-semibold text-[var(--text)]">
+                <div className="px-6 py-10 sm:py-12 flex flex-col items-center text-center">
+                  <div
+                    className="w-12 h-12 rounded-[16px] flex items-center justify-center mb-3.5"
+                    style={{
+                      backgroundColor: "var(--brand-soft)",
+                      color: "var(--brand-text)",
+                    }}
+                  >
+                    {isGaming ? (
+                      <Gamepad2 className="w-6 h-6" />
+                    ) : (
+                      <Clapperboard className="w-6 h-6" />
+                    )}
+                  </div>
+                  <p className="text-[16px] font-bold tracking-[-0.02em] text-[var(--text)]">
                     Your {isGaming ? "To Play" : "To Watch"} list is empty
                   </p>
-                  <p className="text-[13px] text-[var(--text-3)]">
-                    Add titles to your Bucklist to blend them with {partner.name}.
+                  <p className="text-[13px] text-[var(--text-3)] max-w-[260px] sm:max-w-xs mt-1.5 leading-relaxed">
+                    Add titles to your Bucklist to blend them with {formatDisplayName(partner.name)}.
                   </p>
                 </div>
               ) : (
@@ -1191,7 +1361,7 @@ export function BlendView({
                     subtitle: friendAlsoHas
                       ? "In common"
                       : friendWatched
-                      ? `${partner.name.split(" ")[0]} watched`
+                      ? `${formatDisplayName(partner.name.split(" ")[0] || "Friend")} watched`
                       : getPriorityLabel(item.priority, appMode),
                     showPinBtn: true,
                   });
@@ -1307,6 +1477,25 @@ export function BlendView({
                   .filter(Boolean)
                   .join(" · ")}
               </p>
+              {(() => {
+                const iWatched = myWatchedTmdbSet.has(pickedTonight.tmdb_id);
+                const friendWatched = friendWatchedTmdbSet.has(pickedTonight.tmdb_id);
+                if (!iWatched && !friendWatched) return null;
+                const friendFirst = partner
+                  ? formatDisplayName(partner.name.split(" ")[0] || "Friend")
+                  : "Friend";
+                const label =
+                  iWatched && friendWatched
+                    ? `Both you & ${friendFirst} already watched this`
+                    : friendWatched
+                    ? `${friendFirst} already watched this`
+                    : "You already watched this";
+                return (
+                  <p className="pt-1 text-[12px] font-semibold text-amber-700 dark:text-amber-300">
+                    {label}
+                  </p>
+                );
+              })()}
             </div>
 
             <div className="flex flex-col gap-2">

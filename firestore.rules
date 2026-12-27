@@ -91,6 +91,8 @@ service cloud.firestore {
         && (!('watched_date' in data) || isNullableString(data.watched_date, 40))
         && (!('watched_source' in data) || isNullableString(data.watched_source, 40))
         && (!('watched_platform' in data) || isNullableString(data.watched_platform, 120))
+        && (!('watched_with_name' in data) || isNullableString(data.watched_with_name, 120))
+        && (!('watched_with_photo' in data) || isNullableString(data.watched_with_photo, 2048))
         && (!('rating' in data) || isNullableNumber(data.rating, 0, 5))
         && (!('metacritic' in data) || isNullableNumber(data.metacritic, 0, 100))
         && (!('play_status' in data) || data.play_status == null || (data.play_status is string && data.play_status in ['backlog', 'playing', 'beaten', 'dropped']))
@@ -191,7 +193,7 @@ service cloud.firestore {
           && incoming().keys().hasOnly([
             'id', 'userId', 'tmdb_id', 'title', 'poster_path', 'release_year', 'media_type',
             'genres', 'platforms', 'priority', 'watched', 'watched_date', 'watched_source',
-            'watched_platform', 'rating', 'created_at', 'metacritic', 'play_status',
+            'watched_platform', 'watched_with_name', 'watched_with_photo', 'rating', 'created_at', 'metacritic', 'play_status',
             'hours_played', 'playtime_hours', 'updatedAt'
           ])
           && isValidWatchlistItem(incoming(), userId, itemId)
@@ -209,7 +211,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'tmdb_id', 'title', 'poster_path', 'release_year', 'media_type',
             'genres', 'platforms', 'priority', 'watched', 'watched_date', 'watched_source',
-            'watched_platform', 'rating', 'metacritic', 'play_status',
+            'watched_platform', 'watched_with_name', 'watched_with_photo', 'rating', 'metacritic', 'play_status',
             'hours_played', 'playtime_hours', 'updatedAt'
           ])
           && parentUserExists(userId);

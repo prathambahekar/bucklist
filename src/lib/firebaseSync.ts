@@ -110,6 +110,8 @@ function buildWatchlistPayload(item: WatchlistMovie, userId: string): Record<str
     watched_date: clampNullableString(item.watched_date, 40),
     watched_source: clampNullableString(item.watched_source, 40),
     watched_platform: clampNullableString(item.watched_platform, 120),
+    watched_with_name: clampNullableString(item.watched_with_name, 120),
+    watched_with_photo: clampNullableString(item.watched_with_photo, 2048),
     rating: clampNullableNumber(item.rating, 0, 5),
     created_at: clampString(item.created_at || new Date().toISOString(), 64),
     metacritic: clampNullableNumber(item.metacritic, 0, 100),

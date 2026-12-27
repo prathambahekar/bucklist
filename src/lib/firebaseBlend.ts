@@ -100,14 +100,29 @@ export function buildSnapshotPayload(
   userId: string;
   items: BlendSnapshotItem[];
   watchedTmdbIds: number[];
+  watchedRatings: Record<string, number>;
 } {
   const toWatchItems: BlendSnapshotItem[] = [];
   const watchedIds = new Set<number>();
+  const watchedRatings: Record<string, number> = {};
+  let ratingCount = 0;
 
   for (const item of allItems) {
     if (!item || typeof item.tmdb_id !== "number" || !Number.isFinite(item.tmdb_id)) continue;
     if (item.watched) {
       watchedIds.add(item.tmdb_id);
+      if (
+        typeof item.rating === "number" &&
+        Number.isFinite(item.rating) &&
+        item.rating > 0 &&
+        ratingCount < MAX_WATCHED_IDS
+      ) {
+        const key = String(Math.floor(item.tmdb_id));
+        if (!(key in watchedRatings)) {
+          watchedRatings[key] = Math.max(0, Math.min(5, item.rating));
+          ratingCount += 1;
+        }
+      }
       continue;
     }
     if (toWatchItems.length >= MAX_SNAPSHOT_ITEMS) continue;
@@ -133,6 +148,7 @@ export function buildSnapshotPayload(
     userId,
     items: toWatchItems,
     watchedTmdbIds: Array.from(watchedIds).slice(0, MAX_WATCHED_IDS),
+    watchedRatings,
   };
 }
 
@@ -380,6 +396,27 @@ export async function toggleBlendPickWatched(
         watchedDate: watched
           ? clampString(watchedDateOverride || new Date().toISOString().slice(0, 10), 40)
           : null,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateBlendPickNote(
+  blendId: string,
+  pickId: string,
+  note: string | null
+): Promise<void> {
+  const path = `blends/${blendId}/picks/${pickId}`;
+  const trimmed = (note || "").trim();
+  try {
+    await setDoc(
+      doc(db, "blends", blendId, "picks", pickId),
+      {
+        note: trimmed ? clampString(trimmed, 240) : null,
         updatedAt: serverTimestamp(),
       },
       { merge: true }

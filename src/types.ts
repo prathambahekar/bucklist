@@ -258,6 +258,7 @@ export interface BlendSnapshot {
   userId: string;
   items: BlendSnapshotItem[];
   watchedTmdbIds: number[];
+  watchedRatings?: Record<string, number>;
   updatedAt?: unknown;
 }
 

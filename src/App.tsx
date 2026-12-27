@@ -273,6 +273,8 @@ export default function App() {
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
   const [selectedPriorityFilter, setSelectedPriorityFilter] = useState<PriorityLevel | "all">("all");
   const [selectedPlayStatus, setSelectedPlayStatus] = useState<GamePlayStatus | "all">("all");
+  const [selectedFriendFilter, setSelectedFriendFilter] = useState<string | null>(null);
+  const [needsRatingOnly, setNeedsRatingOnly] = useState<boolean>(false);
   const [toWatchSortBy, setToWatchSortBy] = useState<"priority" | "newest" | "release" | "title">("priority");
   const [watchedSortBy, setWatchedSortBy] = useState<"newest" | "rating" | "priority" | "release" | "title">("newest");
   const [sortBy] = useState<"newest" | "rating" | "release">("newest");
@@ -1702,6 +1704,14 @@ export default function App() {
       if (isWatchlistTab && selectedPriorityFilter !== "all") {
         filtered = filtered.filter((m) => normalizePriority(m.priority) === selectedPriorityFilter);
       }
+      if (!isWatchlistTab && selectedFriendFilter) {
+        filtered = filtered.filter(
+          (m) => (m.watched_with_name || "").trim().toLowerCase() === selectedFriendFilter
+        );
+      }
+      if (!isWatchlistTab && needsRatingOnly) {
+        filtered = filtered.filter((m) => !m.rating);
+      }
       if (appMode === "gaming" && selectedPlayStatus !== "all") {
         filtered = filtered.filter((m) => {
           const fallbackStatus: GamePlayStatus = m.watched ? "beaten" : "backlog";
@@ -1753,7 +1763,7 @@ export default function App() {
         return dateB - dateA;
       });
     },
-    [selectedGenre, selectedPlatform, selectedPriorityFilter, selectedPlayStatus, appMode, toWatchSortBy, watchedSortBy]
+    [selectedGenre, selectedPlatform, selectedPriorityFilter, selectedFriendFilter, needsRatingOnly, selectedPlayStatus, appMode, toWatchSortBy, watchedSortBy]
   );
 
   const displayMovies = useMemo(() => processList(movies, true), [movies, processList]);
@@ -1781,6 +1791,54 @@ export default function App() {
     }).filter((group) => group.items.length > 0);
   }, [displayMovies, selectedPriorityFilter]);
   
+  const watchedFriendOptions = useMemo(() => {
+    const map = new Map<string, { key: string; name: string; firstName: string; photo: string; count: number }>();
+    watched.forEach((item) => {
+      const rawName = (item.watched_with_name || "").trim();
+      if (!rawName) return;
+      const key = rawName.toLowerCase();
+      const firstName = rawName.split(" ")[0] || rawName;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.photo && item.watched_with_photo) {
+          existing.photo = item.watched_with_photo;
+        }
+      } else {
+        map.set(key, {
+          key,
+          name: rawName,
+          firstName,
+          photo: item.watched_with_photo || "",
+          count: 1,
+        });
+      }
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.name.localeCompare(b.name)
+    );
+  }, [watched]);
+
+  const unratedWatchedCount = useMemo(
+    () => watched.filter((m) => !m.rating).length,
+    [watched]
+  );
+
+  useEffect(() => {
+    if (needsRatingOnly && unratedWatchedCount === 0) {
+      setNeedsRatingOnly(false);
+    }
+  }, [needsRatingOnly, unratedWatchedCount]);
+
+  useEffect(() => {
+    if (
+      selectedFriendFilter &&
+      !watchedFriendOptions.some((f) => f.key === selectedFriendFilter)
+    ) {
+      setSelectedFriendFilter(null);
+    }
+  }, [selectedFriendFilter, watchedFriendOptions]);
+
   const processedWatchedAll = useMemo(() => processList(watched, false), [watched, processList]);
 
   // Watched category counts
@@ -2681,6 +2739,98 @@ export default function App() {
               </div>
             </div>
 
+            {/* Watched Quick Filter Chips (Friends & Needs Rating) */}
+            {tab === "watched" && (watchedFriendOptions.length > 0 || unratedWatchedCount > 0) && (
+              <div
+                id="watched-quick-filters"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 mb-3.5 px-0.5"
+              >
+                <button
+                  type="button"
+                  id="watched-filter-all"
+                  onClick={() => {
+                    setSelectedFriendFilter(null);
+                    setNeedsRatingOnly(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-95 ${
+                    !selectedFriendFilter && !needsRatingOnly
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_8px_var(--brand-shadow)]"
+                      : "bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  All
+                </button>
+
+                {unratedWatchedCount > 0 && (
+                  <button
+                    type="button"
+                    id="watched-filter-needs-rating"
+                    onClick={() => setNeedsRatingOnly((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 h-[32px] px-3 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-95 ${
+                      needsRatingOnly
+                        ? "bg-rose-500 text-white shadow-[0_2px_10px_rgba(244,63,94,0.35)]"
+                        : "bg-rose-500/12 text-rose-600 dark:bg-rose-500/18 dark:text-rose-300 hover:bg-rose-500/20"
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        needsRatingOnly ? "bg-white" : "bg-rose-500"
+                      }`}
+                    />
+                    <span>Needs Rating</span>
+                    <span className="tabular-nums opacity-85">{unratedWatchedCount}</span>
+                  </button>
+                )}
+
+                {watchedFriendOptions.map((friend) => {
+                  const active = selectedFriendFilter === friend.key;
+                  const initial = (friend.firstName || "?").charAt(0).toUpperCase();
+                  return (
+                    <button
+                      key={friend.key}
+                      type="button"
+                      id={`watched-filter-friend-${friend.key.replace(/\s+/g, "-")}`}
+                      onClick={() =>
+                        setSelectedFriendFilter((prev) =>
+                          prev === friend.key ? null : friend.key
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 h-[32px] pl-1.5 pr-3 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-95 ${
+                        active
+                          ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_8px_var(--brand-shadow)]"
+                          : "bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      {friend.photo ? (
+                        <img
+                          src={friend.photo}
+                          alt={friend.name}
+                          referrerPolicy="no-referrer"
+                          className={`w-5 h-5 rounded-full object-cover shrink-0 ${
+                            active
+                              ? "ring-[1.5px] ring-black/20"
+                              : "ring-[1.5px] ring-[var(--brand)]"
+                          }`}
+                        />
+                      ) : (
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                            active
+                              ? "bg-black/15 text-[var(--brand-fg)]"
+                              : "bg-[var(--brand-soft)] text-[var(--brand-text)]"
+                          }`}
+                        >
+                          {initial}
+                        </span>
+                      )}
+                      <span>{friend.firstName}</span>
+                      <span className="tabular-nums opacity-70">{friend.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Active Filter Reset Bar */}
             {(selectedGenre ||
               selectedPlatform ||
@@ -2745,6 +2895,8 @@ export default function App() {
                     setSelectedPlatform(null);
                     setSelectedPriorityFilter("all");
                     setSelectedPlayStatus("all");
+                    setSelectedFriendFilter(null);
+                    setNeedsRatingOnly(false);
                     handleSetWatchedCategory("all");
                   }}
                   className="text-[11px] text-[var(--text-3)] hover:text-[var(--text)] font-medium ml-1 cursor-pointer px-1.5 py-1 transition-colors"

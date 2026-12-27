@@ -21,6 +21,8 @@ import {
   MoreHorizontal,
   Clapperboard,
   Gamepad2,
+  MessageSquare,
+  Star,
 } from "lucide-react";
 import { getPosterUrl } from "../lib/api";
 import {
@@ -31,6 +33,7 @@ import {
   addBlendPick,
   toggleBlendPickWatched,
   removeBlendPick,
+  updateBlendPickNote,
   subscribeToMyBlends,
   subscribeToBlendDetails,
   getBlendPartnerInfo,
@@ -174,6 +177,8 @@ export function BlendView({
   const [confirmRemoveBlend, setConfirmRemoveBlend] = useState<BlendRecord | null>(null);
   const [pickedTonight, setPickedTonight] = useState<BlendSnapshotItem | BlendPick | null>(null);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [noteModalPick, setNoteModalPick] = useState<BlendPick | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
 
   // Feedback toast
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -382,9 +387,38 @@ export function BlendView({
     return results;
   }, [myToWatchItems, friendToWatchItems]);
 
+  const myWatchedRatingsMap = useMemo(() => {
+    const map = new Map<number, number>();
+    allLocalItems.forEach((m) => {
+      if (
+        m.watched &&
+        matchesMode(m.media_type) &&
+        typeof m.rating === "number" &&
+        m.rating > 0
+      ) {
+        map.set(m.tmdb_id, m.rating);
+      }
+    });
+    return map;
+  }, [allLocalItems, isGaming]);
+
+  const friendWatchedRatingsMap = useMemo<Record<string, number>>(() => {
+    return partnerSnapshot?.watchedRatings || {};
+  }, [partnerSnapshot]);
+
   const modePicks = useMemo(
     () => picks.filter((p) => matchesMode(p.media_type)),
     [picks, isGaming]
+  );
+
+  const upNextPicks = useMemo(
+    () => modePicks.filter((p) => !p.watched),
+    [modePicks]
+  );
+
+  const watchedTogetherPicks = useMemo(
+    () => modePicks.filter((p) => p.watched),
+    [modePicks]
   );
 
   const pickByTmdbMap = useMemo(() => {
@@ -537,6 +571,43 @@ export function BlendView({
       await removeBlendPick(activeBlend.id, pick.id);
     } catch {
       showToast("Could not remove item.", "err");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const openNoteModal = (pick: BlendPick) => {
+    setNoteModalPick(pick);
+    setNoteDraft(pick.note || "");
+  };
+
+  const handleSaveNote = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!activeBlend || !noteModalPick) return;
+    const trimmed = noteDraft.trim().slice(0, 240);
+    setBusyAction(`note-${noteModalPick.id}`);
+    try {
+      await updateBlendPickNote(activeBlend.id, noteModalPick.id, trimmed || null);
+      setNoteModalPick(null);
+      setNoteDraft("");
+      showToast(trimmed ? "Note saved." : "Note cleared.");
+    } catch {
+      showToast("Could not save note.", "err");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClearNote = async () => {
+    if (!activeBlend || !noteModalPick) return;
+    setBusyAction(`note-${noteModalPick.id}`);
+    try {
+      await updateBlendPickNote(activeBlend.id, noteModalPick.id, null);
+      setNoteModalPick(null);
+      setNoteDraft("");
+      showToast("Note cleared.");
+    } catch {
+      showToast("Could not clear note.", "err");
     } finally {
       setBusyAction(null);
     }
@@ -1197,99 +1268,220 @@ export function BlendView({
                   </button>
                 </div>
               ) : (
-                modePicks.map((pick) => {
-                  const poster = getPosterUrl(pick.poster_path);
-                  const friendFirst = formatDisplayName(partner.name.split(" ")[0] || "Friend");
-                  const iWatchedIndiv = myWatchedTmdbSet.has(pick.tmdb_id);
-                  const friendWatchedIndiv = friendWatchedTmdbSet.has(pick.tmdb_id);
-                  const watchedWarning =
-                    !pick.watched && (iWatchedIndiv || friendWatchedIndiv)
-                      ? iWatchedIndiv && friendWatchedIndiv
-                        ? "Both already watched"
-                        : friendWatchedIndiv
-                        ? `${friendFirst} already watched`
-                        : "You already watched"
-                      : null;
+                (() => {
+                  const formatRatingVal = (n: number) =>
+                    Number.isInteger(n) ? String(n) : n.toFixed(1);
+                  const friendFirst = formatDisplayName(
+                    partner.name.split(" ")[0] || "Friend"
+                  );
 
-                  const meta = [
-                    formatMediaTypeLabel(pick.media_type),
-                    pick.release_year,
-                    `Added by ${pick.addedByUid === myUid ? "you" : formatDisplayName(pick.addedByName)}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
+                  const renderTogetherPickRow = (pick: BlendPick) => {
+                    const poster = getPosterUrl(pick.poster_path);
+                    const iWatchedIndiv = myWatchedTmdbSet.has(pick.tmdb_id);
+                    const friendWatchedIndiv = friendWatchedTmdbSet.has(pick.tmdb_id);
+                    const watchedWarning =
+                      !pick.watched && (iWatchedIndiv || friendWatchedIndiv)
+                        ? iWatchedIndiv && friendWatchedIndiv
+                          ? "Both already watched"
+                          : friendWatchedIndiv
+                          ? `${friendFirst} already watched`
+                          : "You already watched"
+                        : null;
+
+                    const myRating = myWatchedRatingsMap.get(pick.tmdb_id);
+                    const friendRating = friendWatchedRatingsMap[String(pick.tmdb_id)];
+
+                    const meta = [
+                      formatMediaTypeLabel(pick.media_type),
+                      pick.release_year,
+                      `Added by ${pick.addedByUid === myUid ? "you" : formatDisplayName(pick.addedByName)}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+
+                    return (
+                      <div
+                        key={pick.id}
+                        className="px-3 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-3 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-all"
+                      >
+                        <button
+                          type="button"
+                          disabled={busyAction === `watched-${pick.id}`}
+                          onClick={() => handleTogglePickWatched(pick)}
+                          className={`group/chk w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-90 disabled:opacity-50 ${
+                            pick.watched
+                              ? "bg-[var(--brand)] border-[1.5px] border-[var(--brand)] text-[var(--brand-fg)]"
+                              : "border-[1.5px] border-black/25 dark:border-white/35 bg-transparent hover:border-[var(--brand)] hover:bg-[var(--brand)]/12 text-[var(--brand-text)]"
+                          }`}
+                          title={pick.watched ? "Mark unwatched" : "Mark watched together"}
+                          aria-label={pick.watched ? "Mark unwatched" : "Mark watched together"}
+                        >
+                          {busyAction === `watched-${pick.id}` ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : pick.watched ? (
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          ) : (
+                            <Check className="w-3 h-3 stroke-[2.5] opacity-0 group-hover/chk:opacity-75 transition-opacity" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onOpenDetail(pick)}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <img
+                            src={poster || posterFallback}
+                            alt={pick.title}
+                            loading="lazy"
+                            className={`w-10 h-[58px] rounded-[8px] object-cover shrink-0 bg-[var(--surface2)] ${
+                              pick.watched ? "opacity-85" : ""
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)] truncate leading-snug">
+                              {pick.title}
+                            </p>
+                            <p className="text-[12.5px] text-[var(--text-3)] mt-0.5 truncate">
+                              {meta}
+                            </p>
+                            {pick.note && (
+                              <p className="mt-1 inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface2)] text-[var(--text-2)]">
+                                <MessageSquare className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                                <span className="truncate">{pick.note}</span>
+                              </p>
+                            )}
+                            {watchedWarning && (
+                              <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/14 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
+                                <AlertCircle className="w-3 h-3 shrink-0" />
+                                {watchedWarning}
+                              </span>
+                            )}
+                            {pick.watched && (
+                              <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                {myRating && myRating > 0 ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-text)] tabular-nums">
+                                    <span>You</span>
+                                    <Star className="w-2.5 h-2.5 fill-current" />
+                                    <span>{formatRatingVal(myRating)}</span>
+                                  </span>
+                                ) : (
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (partner && onMarkTogetherWatched) {
+                                        onMarkTogetherWatched(
+                                          pick,
+                                          {
+                                            name: formatDisplayName(partner.name),
+                                            photo: partner.photo || "",
+                                          },
+                                          activeBlend.id
+                                        );
+                                      } else {
+                                        onOpenDetail(pick);
+                                      }
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (partner && onMarkTogetherWatched) {
+                                          onMarkTogetherWatched(
+                                            pick,
+                                            {
+                                              name: formatDisplayName(partner.name),
+                                              photo: partner.photo || "",
+                                            },
+                                            activeBlend.id
+                                          );
+                                        } else {
+                                          onOpenDetail(pick);
+                                        }
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/14 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300 hover:bg-rose-500/22 transition-colors cursor-pointer"
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                                    <span>Rate</span>
+                                  </span>
+                                )}
+                                {friendRating && friendRating > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--surface2)] text-[var(--text-2)] tabular-nums">
+                                    <span>{friendFirst}</span>
+                                    <Star className="w-2.5 h-2.5 fill-current text-[var(--brand-text)]" />
+                                    <span>{formatRatingVal(friendRating)}</span>
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openNoteModal(pick)}
+                            className={`h-8 w-8 rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                              pick.note
+                                ? "text-[var(--brand-text)] bg-[var(--brand-soft)] hover:brightness-95"
+                                : "text-[var(--text-3)] hover:text-[var(--text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                            }`}
+                            title={pick.note ? "Edit note" : "Add note"}
+                            aria-label={pick.note ? "Edit note" : "Add note"}
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction === `rmpick-${pick.id}`}
+                            onClick={() => handleRemovePick(pick)}
+                            className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer transition-colors shrink-0"
+                            aria-label="Remove from Together"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  };
 
                   return (
-                    <div
-                      key={pick.id}
-                      className={`px-3 sm:px-3.5 py-2.5 rounded-[16px] flex items-center gap-3.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.045] transition-all ${
-                        pick.watched ? "opacity-55" : ""
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        disabled={busyAction === `watched-${pick.id}`}
-                        onClick={() => handleTogglePickWatched(pick)}
-                        className={`group/chk w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-90 disabled:opacity-50 ${
-                          pick.watched
-                            ? "bg-[var(--brand)] border-[1.5px] border-[var(--brand)] text-[var(--brand-fg)]"
-                            : "border-[1.5px] border-black/25 dark:border-white/35 bg-transparent hover:border-[var(--brand)] hover:bg-[var(--brand)]/12 text-[var(--brand-text)]"
-                        }`}
-                        title={pick.watched ? "Mark unwatched" : "Mark watched together"}
-                        aria-label={pick.watched ? "Mark unwatched" : "Mark watched together"}
-                      >
-                        {busyAction === `watched-${pick.id}` ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : pick.watched ? (
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        ) : (
-                          <Check className="w-3 h-3 stroke-[2.5] opacity-0 group-hover/chk:opacity-75 transition-opacity" />
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onOpenDetail(pick)}
-                        className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                      >
-                        <img
-                          src={poster || posterFallback}
-                          alt={pick.title}
-                          loading="lazy"
-                          className="w-10 h-[58px] rounded-[8px] object-cover shrink-0 bg-[var(--surface2)]"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)] truncate leading-snug ${
-                              pick.watched ? "line-through" : ""
-                            }`}
-                          >
-                            {pick.title}
-                          </p>
-                          <p className="text-[12.5px] text-[var(--text-3)] mt-0.5 truncate">
-                            {meta}
-                          </p>
-                          {watchedWarning && (
-                            <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/14 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
-                              <AlertCircle className="w-3 h-3 shrink-0" />
-                              {watchedWarning}
-                            </span>
+                    <div className="space-y-1">
+                      {upNextPicks.length > 0 && (
+                        <div className="space-y-0.5">
+                          {watchedTogetherPicks.length > 0 && (
+                            <div className="flex items-center justify-between px-3.5 pt-2 pb-1">
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                                Up Next
+                              </span>
+                              <span className="text-[11px] font-semibold tabular-nums text-[var(--text-3)]">
+                                {upNextPicks.length}
+                              </span>
+                            </div>
                           )}
+                          {upNextPicks.map(renderTogetherPickRow)}
                         </div>
-                      </button>
+                      )}
 
-                      <button
-                        type="button"
-                        disabled={busyAction === `rmpick-${pick.id}`}
-                        onClick={() => handleRemovePick(pick)}
-                        className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer transition-colors shrink-0"
-                        aria-label="Remove from Together"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      {watchedTogetherPicks.length > 0 && (
+                        <div className={`space-y-0.5 ${upNextPicks.length > 0 ? "pt-2" : ""}`}>
+                          <div className="flex items-center justify-between px-3.5 pt-1 pb-1">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                              Watched Together
+                            </span>
+                            <span className="text-[11px] font-semibold tabular-nums text-[var(--text-3)]">
+                              {watchedTogetherPicks.length}
+                            </span>
+                          </div>
+                          {watchedTogetherPicks.map(renderTogetherPickRow)}
+                        </div>
+                      )}
                     </div>
                   );
-                })
+                })()
               ))}
 
             {section === "friend" &&
@@ -1562,6 +1754,101 @@ export function BlendView({
                 Cancel
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Quick Note Modal (Apple Sheet) */}
+      {noteModalPick && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
+          onClick={() => setNoteModalPick(null)}
+        >
+          <div
+            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-4 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-[18px] font-bold tracking-[-0.025em] text-[var(--text)]">
+                  Quick Note
+                </h3>
+                <p className="text-[13px] text-[var(--text-3)] mt-0.5 truncate">
+                  {noteModalPick.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNoteModalPick(null)}
+                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)] text-[var(--text-2)] cursor-pointer shrink-0"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {["Friday night", "In IMAX", "Rewatch", "Save for weekend"].map((chip) => {
+                const selected = noteDraft.trim().toLowerCase() === chip.toLowerCase();
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setNoteDraft(chip)}
+                    className={`min-h-[32px] px-3 rounded-full text-[12px] font-semibold transition-all cursor-pointer active:scale-95 ${
+                      selected
+                        ? "bg-[var(--brand)] text-[var(--brand-fg)]"
+                        : "bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleSaveNote} className="space-y-3.5">
+              <div className="space-y-1">
+                <input
+                  id="blend-note-input"
+                  type="text"
+                  maxLength={240}
+                  autoFocus
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  placeholder="Add a note for both of you…"
+                  className="w-full min-h-[44px] px-4 rounded-[14px] bg-[var(--surface2)] text-[14.5px] text-[var(--text)] placeholder:text-[var(--text-3)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition-all"
+                />
+                <div className="flex justify-end px-1">
+                  <span className="text-[11px] tabular-nums text-[var(--text-3)]">
+                    {noteDraft.length}/240
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {noteModalPick.note && (
+                  <button
+                    type="button"
+                    disabled={busyAction === `note-${noteModalPick.id}`}
+                    onClick={handleClearNote}
+                    className="min-h-[44px] px-4 rounded-full bg-[var(--surface2)] text-rose-600 dark:text-rose-400 font-semibold text-[14px] cursor-pointer active:scale-[0.98] transition-all disabled:opacity-50"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  id="blend-note-save-btn"
+                  type="submit"
+                  disabled={busyAction === `note-${noteModalPick.id}`}
+                  className="flex-1 min-h-[44px] px-4 rounded-full text-[14.5px] font-semibold cursor-pointer active:scale-[0.98] transition-all disabled:opacity-50"
+                  style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+                >
+                  {busyAction === `note-${noteModalPick.id}` ? "Saving…" : "Save Note"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

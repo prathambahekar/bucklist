@@ -353,6 +353,10 @@
           "type": "array",
           "description": "Bounded list of up to 500 watched TMDB IDs for smart overlap filtering."
         },
+        "watchedRatings": {
+          "type": "object",
+          "description": "Optional map of stringified TMDB ID to rating (0..5), bounded to 500 entries, for comparing ratings in Blend."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",

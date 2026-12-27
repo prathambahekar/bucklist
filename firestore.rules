@@ -328,6 +328,7 @@ service cloud.firestore {
         && data.watchedTmdbIds is list
         && data.watchedTmdbIds.size() <= 500
         && (data.watchedTmdbIds.size() == 0 || data.watchedTmdbIds[0] is number)
+        && (!('watchedRatings' in data) || (data.watchedRatings is map && data.watchedRatings.size() <= 500))
         && data.updatedAt is timestamp;
     }
 
@@ -445,7 +446,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isBlendMember(blendId)
           && incoming().keys().hasAll(['blendId', 'userId', 'items', 'watchedTmdbIds', 'updatedAt'])
-          && incoming().keys().hasOnly(['blendId', 'userId', 'items', 'watchedTmdbIds', 'updatedAt'])
+          && incoming().keys().hasOnly(['blendId', 'userId', 'items', 'watchedTmdbIds', 'watchedRatings', 'updatedAt'])
           && isValidBlendSnapshot(incoming(), blendId, userId)
           && incoming().updatedAt == request.time;
 
@@ -457,7 +458,7 @@ service cloud.firestore {
           && incoming().blendId == existing().blendId
           && incoming().userId == existing().userId
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'watchedTmdbIds', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'watchedTmdbIds', 'watchedRatings', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(blendId) && isValidId(userId);
       }

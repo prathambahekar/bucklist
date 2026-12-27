@@ -10,6 +10,7 @@ import {
   ChevronUp,
   BarChart2,
   Gamepad2,
+  Users,
 } from "lucide-react";
 import type { WatchlistMovie, AppMode } from "../types";
 import type { TvProgressMap } from "../lib/storage";
@@ -251,6 +252,65 @@ export const StatsView: React.FC<StatsViewProps> = ({
     };
   }, [filteredWatched, tvProgressMap, isGaming]);
 
+  const watchedTogetherStats = useMemo(() => {
+    const friendMap = new Map<
+      string,
+      { key: string; name: string; photo: string; count: number; ratingSum: number; ratedCount: number }
+    >();
+    let total = 0;
+    let totalRatingSum = 0;
+    let totalRatedCount = 0;
+
+    filteredWatched.forEach((item) => {
+      const rawName = (item.watched_with_name || "").trim();
+      if (!rawName) return;
+      total += 1;
+      const key = rawName.toLowerCase();
+      const rating = typeof item.rating === "number" && item.rating > 0 ? item.rating : null;
+      if (rating !== null) {
+        totalRatingSum += rating;
+        totalRatedCount += 1;
+      }
+
+      const existing = friendMap.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.photo && item.watched_with_photo) {
+          existing.photo = item.watched_with_photo;
+        }
+        if (rating !== null) {
+          existing.ratingSum += rating;
+          existing.ratedCount += 1;
+        }
+      } else {
+        friendMap.set(key, {
+          key,
+          name: rawName,
+          photo: item.watched_with_photo || "",
+          count: 1,
+          ratingSum: rating ?? 0,
+          ratedCount: rating !== null ? 1 : 0,
+        });
+      }
+    });
+
+    const friends = Array.from(friendMap.values())
+      .map((f) => ({
+        key: f.key,
+        name: f.name,
+        photo: f.photo,
+        count: f.count,
+        avgRating: f.ratedCount > 0 ? (f.ratingSum / f.ratedCount).toFixed(1) : null,
+      }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+    return {
+      total,
+      avgRating: totalRatedCount > 0 ? (totalRatingSum / totalRatedCount).toFixed(1) : null,
+      friends,
+    };
+  }, [filteredWatched]);
+
   if (watched.length === 0) {
     return (
       <div
@@ -379,6 +439,93 @@ export const StatsView: React.FC<StatsViewProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Watched Together Card */}
+      {watchedTogetherStats.total > 0 && (
+        <div
+          id="stats-watched-together-card"
+          className="rounded-3xl p-4 sm:p-5 bg-[var(--surface)] shadow-[var(--shadow-xs)] space-y-3"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[var(--brand-soft)] flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4 text-[var(--brand-text)]" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs font-bold text-[var(--text)] leading-tight">
+                  {isGaming ? "Played Together" : "Watched Together"}
+                </h3>
+                <p className="text-[11px] text-[var(--text-3)] mt-0.5 tabular-nums">
+                  {watchedTogetherStats.total}{" "}
+                  {isGaming
+                    ? watchedTogetherStats.total === 1
+                      ? "game"
+                      : "games"
+                    : watchedTogetherStats.total === 1
+                    ? "title"
+                    : "titles"}
+                  {watchedTogetherStats.avgRating && (
+                    <>
+                      {" "}·{" "}
+                      <span className="font-semibold text-[var(--brand-text)]">
+                        {watchedTogetherStats.avgRating}★ avg
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            {watchedTogetherStats.friends.map((friend) => {
+              const initial = (friend.name || "?").trim().charAt(0).toUpperCase();
+              return (
+                <div
+                  key={friend.key}
+                  className="flex items-center justify-between gap-3 px-2.5 py-2 rounded-2xl bg-[var(--surface2)]/65"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {friend.photo ? (
+                      <img
+                        src={friend.photo}
+                        alt={friend.name}
+                        referrerPolicy="no-referrer"
+                        className="w-7 h-7 rounded-full object-cover ring-[1.5px] ring-[var(--brand)] shrink-0 bg-[var(--surface2)]"
+                      />
+                    ) : (
+                      <div className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-text)] ring-[1.5px] ring-[var(--brand)] shrink-0">
+                        {initial}
+                      </div>
+                    )}
+                    <span className="text-[13px] font-semibold text-[var(--text)] truncate">
+                      {friend.name}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                    <span className="text-[11.5px] font-medium text-[var(--text-3)]">
+                      {friend.count}{" "}
+                      {isGaming
+                        ? friend.count === 1
+                          ? "game"
+                          : "games"
+                        : friend.count === 1
+                        ? "title"
+                        : "titles"}
+                    </span>
+                    {friend.avgRating && (
+                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-text)]">
+                        {friend.avgRating}★
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Charts Toggle Button */}
       <button

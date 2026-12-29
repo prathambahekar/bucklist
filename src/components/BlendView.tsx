@@ -177,6 +177,7 @@ export function BlendView({
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const autoSyncedBlendRef = useRef<string | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const hasAutoOpenedSingleRef = useRef(false);
 
   // Dismiss More menu on outside click, Escape, or blend switch
   useEffect(() => {
@@ -212,6 +213,7 @@ export function BlendView({
 
   // Subscribe to all blends involving current user
   useEffect(() => {
+    hasAutoOpenedSingleRef.current = false;
     if (!user) {
       setBlends([]);
       setActiveBlendId(null);
@@ -250,12 +252,13 @@ export function BlendView({
     [blends, myUid]
   );
 
-  // Only auto-open a blend when arriving via an explicit ?blend=<id> invite link.
-  // Otherwise let the user pick which blend to open first.
+  // Auto-open a blend when arriving via an explicit ?blend=<id> link, or when the user
+  // has exactly one accepted blend and no pending invites waiting on the list page.
   useEffect(() => {
     if (initialBlendId && blends.some((b) => b.id === initialBlendId)) {
       const target = blends.find((b) => b.id === initialBlendId);
       if (target?.status === "accepted") {
+        hasAutoOpenedSingleRef.current = true;
         setActiveBlendId(target.id);
       }
       onConsumeInitialBlendId?.();
@@ -264,8 +267,29 @@ export function BlendView({
 
     if (activeBlendId && !acceptedBlends.some((b) => b.id === activeBlendId)) {
       setActiveBlendId(null);
+      return;
     }
-  }, [acceptedBlends, activeBlendId, blends, initialBlendId, onConsumeInitialBlendId]);
+
+    if (!loadingBlends && !activeBlendId && !hasAutoOpenedSingleRef.current && blends.length > 0) {
+      hasAutoOpenedSingleRef.current = true;
+      if (
+        acceptedBlends.length === 1 &&
+        incomingInvites.length === 0 &&
+        sentInvites.length === 0
+      ) {
+        setActiveBlendId(acceptedBlends[0].id);
+      }
+    }
+  }, [
+    acceptedBlends,
+    activeBlendId,
+    blends,
+    incomingInvites.length,
+    initialBlendId,
+    loadingBlends,
+    onConsumeInitialBlendId,
+    sentInvites.length,
+  ]);
 
   const activeBlend = useMemo(
     () => acceptedBlends.find((b) => b.id === activeBlendId) || null,

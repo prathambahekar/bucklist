@@ -146,10 +146,118 @@ let cachedGenreMap: Map<number, string> | null = null;
 
 const FETCH_TIMEOUT_MS = 8000;
 const TMDB_API_ORIGIN = "https://api.themoviedb.org/3/";
+const API_MODE_STORAGE_KEY = "bucklist_api_mode_v1";
+const CUSTOM_API_BASE_STORAGE_KEY = "bucklist_custom_api_base_v1";
 let tmdbProxyState: "unknown" | "available" | "unavailable" = "unknown";
+
+export type ApiConnectionMode = "auto" | "proxy" | "direct" | "custom";
+
+export function validateCustomApiBaseUrl(
+  raw: string
+): { valid: boolean; normalized?: string; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, normalized: "" };
+  }
+
+  // Allow safe relative proxy path like /api/tmdb
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    if (trimmed.includes("?") || trimmed.includes("#") || trimmed.includes("..")) {
+      return { valid: false, error: "Relative path cannot include ?, #, or .." };
+    }
+    return { valid: true, normalized: trimmed.replace(/\/+$/, "") };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: "Enter a valid URL starting with https://" };
+  }
+
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    return { valid: false, error: "Only https:// URLs are allowed (or http://localhost)." };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, error: "URL cannot contain embedded credentials." };
+  }
+  if (parsed.search || parsed.hash) {
+    return { valid: false, error: "URL cannot contain query strings or fragments." };
+  }
+
+  return { valid: true, normalized: parsed.toString().replace(/\/+$/, "") };
+}
+
+export function clearApiCaches(): void {
+  providersCache.clear();
+  searchCache.clear();
+  categoryCache.clear();
+  tvDetailsCache.clear();
+  seasonEpisodesCache.clear();
+  cachedGenreMap = null;
+  tmdbProxyState = "unknown";
+}
+
+export function getApiConnectionMode(): ApiConnectionMode {
+  if (typeof window === "undefined") return "auto";
+  try {
+    const val = localStorage.getItem(API_MODE_STORAGE_KEY);
+    if (val === "auto" || val === "proxy" || val === "direct" || val === "custom") {
+      return val;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "auto";
+}
+
+export function setApiConnectionMode(mode: ApiConnectionMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(API_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+  clearApiCaches();
+}
+
+export function getCustomApiBaseUrl(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const raw = localStorage.getItem(CUSTOM_API_BASE_STORAGE_KEY) || "";
+    const check = validateCustomApiBaseUrl(raw);
+    return check.valid && check.normalized ? check.normalized : "";
+  } catch {
+    return "";
+  }
+}
+
+export function setCustomApiBaseUrl(raw: string): { valid: boolean; normalized?: string; error?: string } {
+  const check = validateCustomApiBaseUrl(raw);
+  if (!check.valid) return check;
+  if (typeof window !== "undefined") {
+    try {
+      if (check.normalized) {
+        localStorage.setItem(CUSTOM_API_BASE_STORAGE_KEY, check.normalized);
+      } else {
+        localStorage.removeItem(CUSTOM_API_BASE_STORAGE_KEY);
+      }
+    } catch {
+      return { valid: false, error: "Could not save setting on this device." };
+    }
+  }
+  clearApiCaches();
+  return check;
+}
 
 function isWebProxyHost(): boolean {
   if (typeof window === "undefined" || Capacitor.isNativePlatform()) return false;
+  const mode = getApiConnectionMode();
+  if (mode === "direct") return false;
+  if (mode === "proxy") return true;
   if (tmdbProxyState === "available") return true;
   if (tmdbProxyState === "unavailable") return false;
   const host = window.location.hostname;
@@ -165,6 +273,11 @@ function toProxyTmdbUrl(url: string): string | null {
   return `/api/tmdb/${url.slice(TMDB_API_ORIGIN.length)}`;
 }
 
+function toCustomTmdbUrl(url: string, base: string): string | null {
+  if (!base || !url.startsWith(TMDB_API_ORIGIN)) return null;
+  return `${base.replace(/\/+$/, "")}/${url.slice(TMDB_API_ORIGIN.length)}`;
+}
+
 async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -175,12 +288,36 @@ async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Prom
   }
 }
 
-// Safe fetch with timeout, server-proxy bypass (for ISP-blocked mobile networks), and retry
+// Safe fetch with timeout, custom endpoint/mode routing, server-proxy bypass, and retry
 async function fetchWithRetry(url: string, retries = 2, delayMs = 300): Promise<Response> {
+  const mode = getApiConnectionMode();
+
+  if (mode === "custom") {
+    const customBase = getCustomApiBaseUrl();
+    const customUrl = toCustomTmdbUrl(url, customBase);
+    if (customUrl) {
+      try {
+        const customRes = await fetchWithTimeout(customUrl, FETCH_TIMEOUT_MS);
+        if (customRes.status === 429 && retries > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          return fetchWithRetry(url, retries - 1, delayMs * 2);
+        }
+        return customRes;
+      } catch (err) {
+        if (retries > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          return fetchWithRetry(url, retries - 1, delayMs * 2);
+        }
+        throw err;
+      }
+    }
+  }
+
   const canTryProxy =
     typeof window !== "undefined" &&
     !Capacitor.isNativePlatform() &&
-    tmdbProxyState !== "unavailable";
+    mode !== "direct" &&
+    (mode === "proxy" || tmdbProxyState !== "unavailable");
   const proxyUrl = canTryProxy ? toProxyTmdbUrl(url) : null;
 
   if (proxyUrl) {
@@ -197,8 +334,18 @@ async function fetchWithRetry(url: string, retries = 2, delayMs = 300): Promise<
       }
       // Static host without Express backend (e.g., Vercel rewrite returning HTML)
       tmdbProxyState = "unavailable";
-    } catch {
-      // Proxy request failed or timed out — fall through to direct request
+      if (mode === "proxy") {
+        return proxyRes;
+      }
+    } catch (err) {
+      if (mode === "proxy") {
+        if (retries > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          return fetchWithRetry(url, retries - 1, delayMs * 2);
+        }
+        throw err;
+      }
+      // Auto mode: proxy failed or timed out — fall through to direct request
     }
   }
 
@@ -699,7 +846,7 @@ export async function fetchTvSeasonEpisodes(tmdbId: number, seasonNumber: number
 }
 
 export interface ApiCheckItem {
-  id: "proxy" | "tmdb-proxy" | "tmdb-direct" | "images";
+  id: "proxy" | "tmdb-proxy" | "tmdb-direct" | "tmdb-custom" | "images";
   label: string;
   ok: boolean;
   statusCode?: number;
@@ -938,21 +1085,80 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
     }
   };
 
+  const testCustomEndpoint = async (base: string): Promise<ApiCheckItem> => {
+    const start = performance.now();
+    try {
+      const url = `${base.replace(/\/+$/, "")}/trending/all/week?api_key=${encodeURIComponent(tmdbKey)}&language=en-US&page=1`;
+      const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
+      const latencyMs = Math.round(performance.now() - start);
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok) {
+        return {
+          id: "tmdb-custom",
+          label: "Custom API Endpoint",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: await readErrorMessageFromResponse(res),
+        };
+      }
+      if (!contentType.includes("application/json")) {
+        return {
+          id: "tmdb-custom",
+          label: "Custom API Endpoint",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: "Expected JSON response from custom endpoint.",
+        };
+      }
+      const data = (await res.json()) as { results?: unknown[]; status_message?: string };
+      if (!Array.isArray(data.results)) {
+        return {
+          id: "tmdb-custom",
+          label: "Custom API Endpoint",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: data.status_message || "Custom endpoint returned unexpected data format.",
+        };
+      }
+      return { id: "tmdb-custom", label: "Custom API Endpoint", ok: true, statusCode: res.status, latencyMs };
+    } catch (err) {
+      return {
+        id: "tmdb-custom",
+        label: "Custom API Endpoint",
+        ok: false,
+        latencyMs: Math.round(performance.now() - start),
+        error: formatCheckError(err),
+      };
+    }
+  };
+
+  const activeMode = getApiConnectionMode();
+  const customBase = getCustomApiBaseUrl();
+
   if (isNative) {
-    const [directRes, imgRes] = await Promise.all([testTmdbDirect(), testPosterImage(false)]);
-    items.push(directRes, imgRes);
+    const checks: Promise<ApiCheckItem>[] = [testTmdbDirect(), testPosterImage(false)];
+    if (customBase) checks.push(testCustomEndpoint(customBase));
+    items.push(...(await Promise.all(checks)));
   } else {
-    const [proxyRes, tmdbProxyRes, tmdbDirectRes] = await Promise.all([
+    const [proxyRes, tmdbProxyRes, tmdbDirectRes, customRes] = await Promise.all([
       testProxyHealth(),
       testTmdbViaProxy(),
       testTmdbDirect(),
+      customBase ? testCustomEndpoint(customBase) : Promise.resolve(null),
     ]);
-    const imgRes = await testPosterImage(proxyRes.ok);
-    items.push(proxyRes, tmdbProxyRes, tmdbDirectRes, imgRes);
+    const useProxyImages = activeMode === "direct" ? false : proxyRes.ok;
+    const imgRes = await testPosterImage(useProxyImages);
+    items.push(proxyRes, tmdbProxyRes, tmdbDirectRes);
+    if (customRes) items.push(customRes);
+    items.push(imgRes);
   }
 
   const tmdbProxyOk = items.find((i) => i.id === "tmdb-proxy")?.ok ?? false;
   const tmdbDirectOk = items.find((i) => i.id === "tmdb-direct")?.ok ?? false;
+  const tmdbCustomOk = items.find((i) => i.id === "tmdb-custom")?.ok ?? false;
   const imagesOk = items.find((i) => i.id === "images")?.ok ?? false;
 
   let overall: "ok" | "partial" | "error";
@@ -961,7 +1167,21 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
   if (!online) {
     overall = "error";
     summary = "Your device is offline. Reconnect to the internet and try again.";
-  } else if ((tmdbProxyOk || tmdbDirectOk) && imagesOk) {
+  } else if (activeMode === "custom") {
+    if (!customBase) {
+      overall = "error";
+      summary = "Custom mode is selected, but no custom API URL is saved.";
+    } else if (tmdbCustomOk && imagesOk) {
+      overall = "ok";
+      summary = "Custom API endpoint and images are working.";
+    } else if (tmdbCustomOk) {
+      overall = "partial";
+      summary = "Custom API endpoint works, but poster images failed to load.";
+    } else {
+      overall = "error";
+      summary = "Custom API endpoint failed. See the error below.";
+    }
+  } else if ((tmdbProxyOk || tmdbDirectOk || tmdbCustomOk) && imagesOk) {
     if (!isNative && !tmdbDirectOk && tmdbProxyOk) {
       overall = "partial";
       summary = "Direct TMDB is blocked on this network, but the server proxy is working.";
@@ -972,7 +1192,7 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
       overall = "ok";
       summary = "All API checks passed.";
     }
-  } else if (tmdbProxyOk || tmdbDirectOk) {
+  } else if (tmdbProxyOk || tmdbDirectOk || tmdbCustomOk) {
     overall = "partial";
     summary = "Movie data loads, but poster images failed to load.";
   } else {

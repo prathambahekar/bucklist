@@ -23,7 +23,15 @@ import {
   applyImportedBackup,
   resetAllLocalData,
 } from "../lib/storage";
-import { checkApiConnection, type ApiCheckReport } from "../lib/api";
+import {
+  checkApiConnection,
+  getApiConnectionMode,
+  setApiConnectionMode,
+  getCustomApiBaseUrl,
+  setCustomApiBaseUrl,
+  type ApiCheckReport,
+  type ApiConnectionMode,
+} from "../lib/api";
 import type { AppTheme } from "../lib/theme";
 import type { User } from "../lib/firebase";
 import type { SyncStatus } from "../lib/firebaseSync";
@@ -88,6 +96,10 @@ export function SettingsView({
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [apiChecking, setApiChecking] = useState(false);
   const [apiReport, setApiReport] = useState<ApiCheckReport | null>(null);
+  const [apiMode, setApiMode] = useState<ApiConnectionMode>(() => getApiConnectionMode());
+  const [customApiInput, setCustomApiInput] = useState<string>(() => getCustomApiBaseUrl());
+  const [savedCustomApiUrl, setSavedCustomApiUrl] = useState<string>(() => getCustomApiBaseUrl());
+  const [customApiError, setCustomApiError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -260,6 +272,52 @@ export function SettingsView({
     } finally {
       setApiChecking(false);
     }
+  };
+
+  const handleApiModeChange = (nextMode: ApiConnectionMode) => {
+    setApiMode(nextMode);
+    setApiConnectionMode(nextMode);
+    setCustomApiError(null);
+    if (nextMode !== "custom") {
+      showToast(
+        nextMode === "auto"
+          ? "Using automatic routing."
+          : nextMode === "proxy"
+          ? "Using server proxy."
+          : "Using direct TMDB."
+      );
+    }
+  };
+
+  const handleSaveCustomApi = () => {
+    const res = setCustomApiBaseUrl(customApiInput);
+    if (!res.valid) {
+      setCustomApiError(res.error || "Invalid endpoint URL.");
+      return;
+    }
+    setCustomApiError(null);
+    const normalized = res.normalized || "";
+    setCustomApiInput(normalized);
+    setSavedCustomApiUrl(normalized);
+    if (normalized) {
+      setApiMode("custom");
+      setApiConnectionMode("custom");
+      showToast("Custom API endpoint saved.");
+    } else {
+      setApiMode("auto");
+      setApiConnectionMode("auto");
+      showToast("Custom API endpoint cleared.");
+    }
+  };
+
+  const handleResetCustomApi = () => {
+    setCustomApiBaseUrl("");
+    setCustomApiInput("");
+    setSavedCustomApiUrl("");
+    setCustomApiError(null);
+    setApiMode("auto");
+    setApiConnectionMode("auto");
+    showToast("Reset to automatic connection.");
   };
 
   const renderThemeMiniature = (id: AppTheme) => {
@@ -933,6 +991,116 @@ export function SettingsView({
                   </div>
                 </>
               )}
+
+              {/* Connection Routing Mode */}
+              <div className="h-[0.5px] bg-[var(--hairline)] mx-4 sm:mx-5" />
+              <div className="px-4 sm:px-5 py-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-[var(--text)]">
+                    Routing Mode
+                  </span>
+                  <span className="text-[11px] text-[var(--text-3)]">
+                    {apiMode === "auto"
+                      ? "Proxy first, direct fallback"
+                      : apiMode === "proxy"
+                      ? "Always use server proxy"
+                      : apiMode === "direct"
+                      ? "Always call TMDB directly"
+                      : "Use custom endpoint"}
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[var(--surface2)]"
+                  role="radiogroup"
+                  aria-label="API Routing Mode"
+                >
+                  {(
+                    [
+                      { id: "auto", label: "Auto" },
+                      { id: "proxy", label: "Proxy" },
+                      { id: "direct", label: "Direct" },
+                      { id: "custom", label: "Custom" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = apiMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        id={`settings-api-mode-${opt.id}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => handleApiModeChange(opt.id)}
+                        className={`min-h-[32px] rounded-full text-[12px] font-semibold transition-all cursor-pointer ${
+                          active
+                            ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
+                            : "text-[var(--text-3)] hover:text-[var(--text)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {apiMode === "custom" && (
+                  <div className="pt-1 space-y-2.5">
+                    <label
+                      htmlFor="settings-custom-api-url"
+                      className="block text-[12px] font-medium text-[var(--text-2)]"
+                    >
+                      Custom API Proxy URL
+                    </label>
+                    <input
+                      id="settings-custom-api-url"
+                      type="url"
+                      inputMode="url"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="https://your-proxy.example.com/api/tmdb"
+                      value={customApiInput}
+                      onChange={(e) => {
+                        setCustomApiInput(e.target.value);
+                        if (customApiError) setCustomApiError(null);
+                      }}
+                      className="w-full min-h-[42px] px-3.5 rounded-[14px] bg-[var(--surface2)] border border-[var(--border)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                    />
+                    {customApiError && (
+                      <p className="text-[12px] text-rose-600 dark:text-rose-400 leading-snug">
+                        {customApiError}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        id="settings-save-custom-api-btn"
+                        type="button"
+                        onClick={handleSaveCustomApi}
+                        className="flex-1 min-h-[38px] px-4 rounded-full text-[13px] font-semibold transition-all cursor-pointer active:scale-[0.98]"
+                        style={{
+                          backgroundColor: "var(--brand)",
+                          color: "var(--brand-fg)",
+                        }}
+                      >
+                        Save Endpoint
+                      </button>
+                      {(savedCustomApiUrl || customApiInput) && (
+                        <button
+                          id="settings-reset-custom-api-btn"
+                          type="button"
+                          onClick={handleResetCustomApi}
+                          className="min-h-[38px] px-4 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] text-[13px] font-medium transition-all cursor-pointer active:scale-[0.98]"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[var(--text-3)] leading-relaxed">
+                      Enter a TMDB-compatible HTTPS proxy base URL (saved only on this device). Do not include API keys or query strings.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 

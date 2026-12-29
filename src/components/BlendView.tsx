@@ -24,6 +24,7 @@ import {
   Star,
 } from "lucide-react";
 import { getPosterUrl } from "../lib/api";
+import { BlendModals } from "./BlendModals";
 import {
   createOrAcceptBlendInvite,
   acceptBlendInvite,
@@ -177,7 +178,9 @@ export function BlendView({
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const autoSyncedBlendRef = useRef<string | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
-  const hasAutoOpenedSingleRef = useRef(false);
+  const hasAutoOpenedRef = useRef(false);
+
+  const lastBlendStorageKey = user ? `bucklist_last_blend_id_v1_${user.uid}` : "";
 
   // Dismiss More menu on outside click, Escape, or blend switch
   useEffect(() => {
@@ -213,7 +216,7 @@ export function BlendView({
 
   // Subscribe to all blends involving current user
   useEffect(() => {
-    hasAutoOpenedSingleRef.current = false;
+    hasAutoOpenedRef.current = false;
     if (!user) {
       setBlends([]);
       setActiveBlendId(null);
@@ -252,13 +255,24 @@ export function BlendView({
     [blends, myUid]
   );
 
-  // Auto-open a blend when arriving via an explicit ?blend=<id> link, or when the user
-  // has exactly one accepted blend and no pending invites waiting on the list page.
+  // Persist the most recently opened accepted blend per user so reopening Blend resumes seamlessly
+  useEffect(() => {
+    if (!activeBlendId || !lastBlendStorageKey) return;
+    if (!acceptedBlends.some((b) => b.id === activeBlendId)) return;
+    try {
+      localStorage.setItem(lastBlendStorageKey, activeBlendId);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [activeBlendId, acceptedBlends, lastBlendStorageKey]);
+
+  // Auto-open a blend when arriving via an explicit ?blend=<id> link, or (when there are
+  // no incoming pending invites) reopen the last visited blend or the sole accepted blend.
   useEffect(() => {
     if (initialBlendId && blends.some((b) => b.id === initialBlendId)) {
       const target = blends.find((b) => b.id === initialBlendId);
       if (target?.status === "accepted") {
-        hasAutoOpenedSingleRef.current = true;
+        hasAutoOpenedRef.current = true;
         setActiveBlendId(target.id);
       }
       onConsumeInitialBlendId?.();
@@ -266,17 +280,35 @@ export function BlendView({
     }
 
     if (activeBlendId && !acceptedBlends.some((b) => b.id === activeBlendId)) {
+      if (lastBlendStorageKey) {
+        try {
+          if (localStorage.getItem(lastBlendStorageKey) === activeBlendId) {
+            localStorage.removeItem(lastBlendStorageKey);
+          }
+        } catch {
+          // ignore
+        }
+      }
       setActiveBlendId(null);
       return;
     }
 
-    if (!loadingBlends && !activeBlendId && !hasAutoOpenedSingleRef.current && blends.length > 0) {
-      hasAutoOpenedSingleRef.current = true;
-      if (
-        acceptedBlends.length === 1 &&
-        incomingInvites.length === 0 &&
-        sentInvites.length === 0
-      ) {
+    if (!loadingBlends && !activeBlendId && !hasAutoOpenedRef.current && blends.length > 0) {
+      hasAutoOpenedRef.current = true;
+      if (incomingInvites.length > 0) return;
+
+      let savedId: string | null = null;
+      if (lastBlendStorageKey) {
+        try {
+          savedId = localStorage.getItem(lastBlendStorageKey);
+        } catch {
+          savedId = null;
+        }
+      }
+
+      if (savedId && acceptedBlends.some((b) => b.id === savedId)) {
+        setActiveBlendId(savedId);
+      } else if (acceptedBlends.length === 1 && sentInvites.length === 0) {
         setActiveBlendId(acceptedBlends[0].id);
       }
     }
@@ -286,6 +318,7 @@ export function BlendView({
     blends,
     incomingInvites.length,
     initialBlendId,
+    lastBlendStorageKey,
     loadingBlends,
     onConsumeInitialBlendId,
     sentInvites.length,
@@ -1571,400 +1604,40 @@ export function BlendView({
         </div>
       )}
 
-      {/* New Blend Invite Modal (Apple Sheet) */}
-      {showInviteModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
-          onClick={() => setShowInviteModal(false)}
-        >
-          <div
-            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-5 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
-
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-[19px] font-bold tracking-[-0.025em] text-[var(--text)]">
-                  Start a Blend
-                </h3>
-                <p className="text-[13px] text-[var(--text-3)] mt-1 leading-snug">
-                  Enter the Google email your friend uses on Bucklist.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowInviteModal(false)}
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)] text-[var(--text-2)] cursor-pointer shrink-0"
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSendInvite} className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="blend-email-input" className="text-[12.5px] font-medium text-[var(--text-2)] px-1">
-                  Friend&apos;s email
-                </label>
-                <input
-                  id="blend-email-input"
-                  type="email"
-                  required
-                  autoFocus
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="friend@gmail.com"
-                  className="w-full min-h-[46px] px-4 rounded-[14px] bg-[var(--surface2)] text-[15px] text-[var(--text)] placeholder:text-[var(--text-3)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition-all"
-                />
-              </div>
-
-              {inviteError && (
-                <p className="text-[12.5px] text-rose-600 dark:text-rose-400 px-1">
-                  {inviteError}
-                </p>
-              )}
-
-              <button
-                id="blend-send-invite-submit"
-                type="submit"
-                disabled={busyAction === "invite"}
-                className="w-full min-h-[46px] px-4 rounded-full text-[15px] font-semibold cursor-pointer active:scale-[0.98] transition-all disabled:opacity-50"
-                style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
-              >
-                {busyAction === "invite" ? (
-                  <span className="inline-flex items-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Sending…</span>
-                  </span>
-                ) : (
-                  "Send Invite"
-                )}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Pick for Tonight Reveal Sheet */}
-      {pickedTonight && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
-          onClick={() => setPickedTonight(null)}
-        >
-          <div
-            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-6 space-y-5 text-center animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
-
-            <p className="text-[12.5px] font-medium text-[var(--text-3)]">
-              Tonight&apos;s pick
-            </p>
-
-            <img
-              src={getPosterUrl(pickedTonight.poster_path) || posterFallback}
-              alt={pickedTonight.title}
-              className="w-32 h-48 mx-auto rounded-[16px] object-cover shadow-[var(--shadow-lg)] bg-[var(--surface2)]"
-            />
-
-            <div className="space-y-1">
-              <h3 className="text-[20px] font-bold tracking-[-0.025em] text-[var(--text)] leading-snug">
-                {pickedTonight.title}
-              </h3>
-              <p className="text-[13px] text-[var(--text-3)]">
-                {[formatMediaTypeLabel(pickedTonight.media_type), pickedTonight.release_year]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              {(() => {
-                const iWatched = myWatchedTmdbSet.has(pickedTonight.tmdb_id);
-                const friendWatched = friendWatchedTmdbSet.has(pickedTonight.tmdb_id);
-                if (!iWatched && !friendWatched) return null;
-                const friendFirst = partner
-                  ? formatDisplayName(partner.name.split(" ")[0] || "Friend")
-                  : "Friend";
-                const label =
-                  iWatched && friendWatched
-                    ? `Both you & ${friendFirst} already watched this`
-                    : friendWatched
-                    ? `${friendFirst} already watched this`
-                    : "You already watched this";
-                return (
-                  <p className="pt-1 text-[12px] font-semibold text-amber-700 dark:text-amber-300">
-                    {label}
-                  </p>
-                );
-              })()}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const chosen = pickedTonight;
-                  setPickedTonight(null);
-                  onOpenDetail(chosen);
-                }}
-                className="w-full min-h-[46px] px-4 rounded-full text-[15px] font-semibold cursor-pointer active:scale-[0.98] transition-all"
-                style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
-              >
-                View Details
-              </button>
-              <button
-                type="button"
-                onClick={handlePickForTonight}
-                className="w-full min-h-[44px] px-4 rounded-full bg-[var(--surface2)] text-[var(--text)] font-medium text-[14px] inline-flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all"
-              >
-                <Shuffle className="w-4 h-4" />
-                <span>Pick Another</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Remove / Leave Blend Confirmation Sheet */}
-      {confirmRemoveBlend && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
-          onClick={() => setConfirmRemoveBlend(null)}
-        >
-          <div
-            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-5 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
-
-            <div className="text-center space-y-1.5 pt-1">
-              <h3 className="text-[17px] font-bold tracking-[-0.02em] text-[var(--text)]">
-                Remove this blend?
-              </h3>
-              <p className="text-[13px] text-[var(--text-3)] leading-relaxed max-w-[260px] mx-auto">
-                Your personal watchlist stays untouched. Only the shared blend connection will be removed.
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                disabled={busyAction === `remove-${confirmRemoveBlend.id}`}
-                onClick={handleConfirmRemove}
-                className="w-full min-h-[46px] px-4 rounded-full bg-[#ff3b30] hover:bg-[#e03329] dark:bg-[#ff453a] text-white font-semibold text-[15px] cursor-pointer active:scale-[0.98] transition-all disabled:opacity-50"
-              >
-                {busyAction === `remove-${confirmRemoveBlend.id}` ? "Removing…" : "Remove"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmRemoveBlend(null)}
-                className="w-full min-h-[46px] px-4 rounded-full bg-[var(--surface2)] text-[var(--text)] font-medium text-[15px] cursor-pointer active:scale-[0.98] transition-all"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Quick Note Modal (Apple Sheet) */}
-      {noteModalPick && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
-          onClick={() => setNoteModalPick(null)}
-        >
-          <div
-            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-4 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
-
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="text-[18px] font-bold tracking-[-0.025em] text-[var(--text)]">
-                  Quick Note
-                </h3>
-                <p className="text-[13px] text-[var(--text-3)] mt-0.5 truncate">
-                  {noteModalPick.title}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNoteModalPick(null)}
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)] text-[var(--text-2)] cursor-pointer shrink-0"
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {["Friday night", "In IMAX", "Rewatch", "Save for weekend"].map((chip) => {
-                const selected = noteDraft.trim().toLowerCase() === chip.toLowerCase();
-                return (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setNoteDraft(chip)}
-                    className={`min-h-[32px] px-3 rounded-full text-[12px] font-semibold transition-all cursor-pointer active:scale-95 ${
-                      selected
-                        ? "bg-[var(--brand)] text-[var(--brand-fg)]"
-                        : "bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)]"
-                    }`}
-                  >
-                    {chip}
-                  </button>
-                );
-              })}
-            </div>
-
-            <form onSubmit={handleSaveNote} className="space-y-3.5">
-              <div className="space-y-1">
-                <input
-                  id="blend-note-input"
-                  type="text"
-                  maxLength={240}
-                  autoFocus
-                  value={noteDraft}
-                  onChange={(e) => setNoteDraft(e.target.value)}
-                  placeholder="Add a note for both of you…"
-                  className="w-full min-h-[44px] px-4 rounded-[14px] bg-[var(--surface2)] text-[14.5px] text-[var(--text)] placeholder:text-[var(--text-3)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition-all"
-                />
-                <div className="flex justify-end px-1">
-                  <span className="text-[11px] tabular-nums text-[var(--text-3)]">
-                    {noteDraft.length}/240
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {noteModalPick.note && (
-                  <button
-                    type="button"
-                    disabled={busyAction === `note-${noteModalPick.id}`}
-                    onClick={handleClearNote}
-                    className="min-h-[44px] px-4 rounded-full bg-[var(--surface2)] text-rose-600 dark:text-rose-400 font-semibold text-[14px] cursor-pointer active:scale-[0.98] transition-all disabled:opacity-50"
-                  >
-                    Clear
-                  </button>
-                )}
-                <button
-                  id="blend-note-save-btn"
-                  type="submit"
-                  disabled={busyAction === `note-${noteModalPick.id}`}
-                  className="flex-1 min-h-[44px] px-4 rounded-full text-[14.5px] font-semibold cursor-pointer active:scale-[0.98] transition-all disabled:opacity-50"
-                  style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
-                >
-                  {busyAction === `note-${noteModalPick.id}` ? "Saving…" : "Save Note"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-      {/* Together Pick More Actions Sheet */}
-      {moreActionPick && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
-          onClick={() => setMoreActionPick(null)}
-        >
-          <div
-            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-4 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
-
-            <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={getPosterUrl(moreActionPick.poster_path) || posterFallback}
-                alt={moreActionPick.title}
-                className="w-11 h-[64px] rounded-[10px] object-cover shrink-0 bg-[var(--surface2)]"
-              />
-              <div className="min-w-0 flex-1">
-                <h3 className="text-[16px] font-bold tracking-[-0.02em] text-[var(--text)] line-clamp-2 leading-snug">
-                  {moreActionPick.title}
-                </h3>
-                <p className="text-[12.5px] text-[var(--text-3)] mt-0.5 truncate">
-                  {[
-                    formatMediaTypeLabel(moreActionPick.media_type),
-                    moreActionPick.release_year,
-                    moreActionPick.addedByUid === myUid
-                      ? "By you"
-                      : `By ${formatDisplayName(moreActionPick.addedByName || "")}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMoreActionPick(null)}
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)] text-[var(--text-2)] cursor-pointer shrink-0"
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              <button
-                id="blend-pick-action-note"
-                type="button"
-                onClick={() => {
-                  const target = moreActionPick;
-                  setMoreActionPick(null);
-                  openNoteModal(target);
-                }}
-                className="w-full min-h-[48px] px-4 rounded-[16px] bg-[var(--surface2)] hover:brightness-95 dark:hover:brightness-115 flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99]"
-              >
-                <MessageSquare className="w-4.5 h-4.5 text-[var(--brand-text)] shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[14.5px] font-semibold text-[var(--text)] leading-tight">
-                    {moreActionPick.note ? "Edit Note" : "Add Note"}
-                  </p>
-                  {moreActionPick.note && (
-                    <p className="text-[12px] text-[var(--text-3)] truncate mt-0.5">
-                      {moreActionPick.note}
-                    </p>
-                  )}
-                </div>
-                <ChevronRight className="w-4 h-4 text-[var(--text-3)] shrink-0" />
-              </button>
-
-              <button
-                id="blend-pick-action-watched"
-                type="button"
-                onClick={() => {
-                  const target = moreActionPick;
-                  setMoreActionPick(null);
-                  handleTogglePickWatched(target);
-                }}
-                className="w-full min-h-[48px] px-4 rounded-[16px] bg-[var(--surface2)] hover:brightness-95 dark:hover:brightness-115 flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99]"
-              >
-                <CheckCircle2 className="w-4.5 h-4.5 text-[var(--text-2)] shrink-0" />
-                <span className="text-[14.5px] font-semibold text-[var(--text)] flex-1">
-                  {moreActionPick.watched ? "Mark as Unwatched" : "Mark Watched Together"}
-                </span>
-              </button>
-
-              <button
-                id="blend-pick-action-remove"
-                type="button"
-                disabled={busyAction === `rmpick-${moreActionPick.id}`}
-                onClick={() => {
-                  const target = moreActionPick;
-                  setMoreActionPick(null);
-                  handleRemovePick(target);
-                }}
-                className="w-full min-h-[48px] px-4 rounded-[16px] bg-rose-500/[0.10] hover:bg-rose-500/[0.16] flex items-center gap-3 text-left transition-all cursor-pointer active:scale-[0.99] disabled:opacity-50"
-              >
-                <Trash2 className="w-4.5 h-4.5 text-[#d70015] dark:text-[#ff453a] shrink-0" />
-                <span className="text-[14.5px] font-semibold text-[#d70015] dark:text-[#ff453a] flex-1">
-                  Remove from Together
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <BlendModals
+        showInviteModal={showInviteModal}
+        onCloseInvite={() => setShowInviteModal(false)}
+        inviteEmail={inviteEmail}
+        onInviteEmailChange={setInviteEmail}
+        inviteError={inviteError}
+        onSendInvite={handleSendInvite}
+        pickedTonight={pickedTonight}
+        onClosePickedTonight={() => setPickedTonight(null)}
+        onOpenDetail={onOpenDetail}
+        onPickAnother={handlePickForTonight}
+        myWatchedTmdbSet={myWatchedTmdbSet}
+        friendWatchedTmdbSet={friendWatchedTmdbSet}
+        partnerName={partner?.name}
+        confirmRemoveBlend={confirmRemoveBlend}
+        onCloseConfirmRemove={() => setConfirmRemoveBlend(null)}
+        onConfirmRemove={handleConfirmRemove}
+        noteModalPick={noteModalPick}
+        onCloseNoteModal={() => setNoteModalPick(null)}
+        noteDraft={noteDraft}
+        onNoteDraftChange={setNoteDraft}
+        onSaveNote={handleSaveNote}
+        onClearNote={handleClearNote}
+        moreActionPick={moreActionPick}
+        onCloseMoreAction={() => setMoreActionPick(null)}
+        onOpenNoteModal={openNoteModal}
+        onTogglePickWatched={handleTogglePickWatched}
+        onRemovePick={handleRemovePick}
+        myUid={myUid}
+        busyAction={busyAction}
+        posterFallback={posterFallback}
+        formatDisplayName={formatDisplayName}
+        formatMediaTypeLabel={formatMediaTypeLabel}
+      />
     </div>
   );
 }

@@ -243,6 +243,7 @@ export default function App() {
   const [userWatchedVenue, setUserWatchedVenue] = useState<WatchVenueType>("ott");
   const [userWatchedPlatform, setUserWatchedPlatform] = useState<string>("");
   const [blendPartners, setBlendPartners] = useState<{ id: string; name: string; photo: string }[]>([]);
+  const [pendingBlendInviteCount, setPendingBlendInviteCount] = useState<number>(0);
   const [userWatchedWith, setUserWatchedWith] = useState<{ name: string; photo: string } | null>(null);
   const [detailMovie, setDetailMovie] = useState<WatchlistMovie | SearchResult | null>(null);
   const [genreModalOpen, setGenreModalOpen] = useState(false);
@@ -595,11 +596,20 @@ export default function App() {
   useEffect(() => {
     if (!user) {
       setBlendPartners([]);
+      setPendingBlendInviteCount(0);
       return;
     }
     const unsub = subscribeToMyBlends(
       user,
       (list) => {
+        const myEmail = (user.email || "").trim().toLowerCase();
+        const incomingCount = list.filter(
+          (b) =>
+            b.status === "pending" &&
+            (b.recipientEmail || "").trim().toLowerCase() === myEmail
+        ).length;
+        setPendingBlendInviteCount(incomingCount);
+
         const partners = list
           .filter((b) => b.status === "accepted")
           .map((b) => {
@@ -2833,8 +2843,13 @@ export default function App() {
               <button
                 id="nav-tab-blend"
                 type="button"
+                aria-label={
+                  pendingBlendInviteCount > 0
+                    ? `Blend (${pendingBlendInviteCount} pending invite${pendingBlendInviteCount === 1 ? "" : "s"})`
+                    : "Blend"
+                }
                 onClick={() => setTab("blend")}
-                className={`flex-1 min-h-[46px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2.5 px-2 sm:px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
+                className={`relative flex-1 min-h-[46px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2.5 px-2 sm:px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
                   tab === "blend"
                     ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-sm"
                     : "text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/60"
@@ -2842,6 +2857,14 @@ export default function App() {
               >
                 <Users className="w-4 h-4 shrink-0" />
                 <span className="truncate">Blend</span>
+                {pendingBlendInviteCount > 0 && (
+                  <span
+                    id="nav-tab-blend-badge"
+                    className="inline-flex items-center justify-center min-w-[17px] h-[17px] px-1 rounded-full bg-[#ff3b30] text-white text-[10px] font-bold tabular-nums leading-none shrink-0"
+                  >
+                    {pendingBlendInviteCount > 9 ? "9+" : pendingBlendInviteCount}
+                  </span>
+                )}
               </button>
             </div>
           </div>

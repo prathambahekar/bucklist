@@ -261,7 +261,7 @@ export function SettingsView({
         online: typeof navigator === "undefined" ? true : navigator.onLine,
         items: [
           {
-            id: "tmdb-direct",
+            id: "tmdb-proxy",
             label: "API Check",
             ok: false,
             latencyMs: 0,
@@ -278,14 +278,8 @@ export function SettingsView({
     setApiMode(nextMode);
     setApiConnectionMode(nextMode);
     setCustomApiError(null);
-    if (nextMode !== "custom") {
-      showToast(
-        nextMode === "auto"
-          ? "Using automatic routing."
-          : nextMode === "proxy"
-          ? "Using server proxy."
-          : "Using direct TMDB."
-      );
+    if (nextMode === "proxy") {
+      showToast("Using built-in server proxy.");
     }
   };
 
@@ -302,11 +296,11 @@ export function SettingsView({
     if (normalized) {
       setApiMode("custom");
       setApiConnectionMode("custom");
-      showToast("Custom API endpoint saved.");
+      showToast("Custom proxy endpoint saved.");
     } else {
-      setApiMode("auto");
-      setApiConnectionMode("auto");
-      showToast("Custom API endpoint cleared.");
+      setApiMode("proxy");
+      setApiConnectionMode("proxy");
+      showToast("Custom proxy endpoint cleared.");
     }
   };
 
@@ -315,9 +309,9 @@ export function SettingsView({
     setCustomApiInput("");
     setSavedCustomApiUrl("");
     setCustomApiError(null);
-    setApiMode("auto");
-    setApiConnectionMode("auto");
-    showToast("Reset to automatic connection.");
+    setApiMode("proxy");
+    setApiConnectionMode("proxy");
+    showToast("Reset to built-in server proxy.");
   };
 
   const renderThemeMiniature = (id: AppTheme) => {
@@ -1000,26 +994,20 @@ export function SettingsView({
                     Routing Mode
                   </span>
                   <span className="text-[11px] text-[var(--text-3)]">
-                    {apiMode === "auto"
-                      ? "Proxy first, direct fallback"
-                      : apiMode === "proxy"
-                      ? "Always use server proxy"
-                      : apiMode === "direct"
-                      ? "Always call TMDB directly"
-                      : "Use custom endpoint"}
+                    {apiMode === "proxy"
+                      ? "Built-in /api/tmdb proxy"
+                      : "Custom HTTPS proxy"}
                   </span>
                 </div>
                 <div
-                  className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[var(--surface2)]"
+                  className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[var(--surface2)]"
                   role="radiogroup"
                   aria-label="API Routing Mode"
                 >
                   {(
                     [
-                      { id: "auto", label: "Auto" },
-                      { id: "proxy", label: "Proxy" },
-                      { id: "direct", label: "Direct" },
-                      { id: "custom", label: "Custom" },
+                      { id: "proxy", label: "Server Proxy" },
+                      { id: "custom", label: "Custom Proxy" },
                     ] as const
                   ).map((opt) => {
                     const active = apiMode === opt.id;

@@ -12,15 +12,15 @@ const HOST = "0.0.0.0";
 const UPSTREAM_TIMEOUT_MS = 8000;
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
-const TMDB_IMG_BASE = "https://image.tmdb.org/t/p";
 
 const ALLOWED_TMDB_PATHS: RegExp[] = [
-  /^search\/multi$/,
-  /^trending\/(all|movie|tv)\/week$/,
-  /^discover\/tv$/,
+  /^search\/(multi|movie|tv)$/,
+  /^trending\/(all|movie|tv)\/(day|week)$/,
+  /^discover\/(movie|tv)$/,
   /^genre\/(movie|tv)\/list$/,
   /^(movie|tv)\/\d+$/,
   /^(movie|tv)\/\d+\/watch\/providers$/,
+  /^(movie|tv)\/\d+\/(credits|videos|recommendations|similar)$/,
   /^tv\/\d+\/season\/\d+$/,
 ];
 
@@ -33,10 +33,10 @@ const ALLOWED_TMDB_PARAMS = new Set([
   "with_genres",
   "with_original_language",
   "append_to_response",
+  "region",
+  "primary_release_year",
+  "first_air_date_year",
 ]);
-
-const ALLOWED_IMG_SIZES = new Set(["w300", "w342", "w500", "w780", "original"]);
-const ALLOWED_IMG_FILE_RE = /^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i;
 
 async function fetchWithTimeout(url: string, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<globalThis.Response> {
   const controller = new AbortController();
@@ -45,7 +45,7 @@ async function fetchWithTimeout(url: string, timeoutMs = UPSTREAM_TIMEOUT_MS): P
     return await fetch(url, {
       signal: controller.signal,
       headers: {
-        Accept: "application/json, image/*;q=0.8",
+        Accept: "application/json",
         "User-Agent": "BucklistServer/1.0",
       },
     });
@@ -64,27 +64,42 @@ async function createServer() {
   const app = express();
   app.disable("x-powered-by");
 
-  // Health check
+  // Health check (never exposes API key value)
   app.get("/api/health", (_req: Request, res: Response) => {
-    res.json({ ok: true });
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.json({
+      ok: true,
+      service: "bucklist-tmdb-proxy",
+      tmdbKeyConfigured: Boolean(process.env.TMDB_API_KEY && process.env.TMDB_API_KEY.trim()),
+    });
   });
 
-  // TMDB API read-only proxy (bypasses mobile ISP blocks on api.themoviedb.org)
+  // Read-only TMDB API proxy using strictly server-side TMDB_API_KEY
   app.get(/^\/api\/tmdb\/(.+)$/, async (req: Request, res: Response) => {
-    const rawPath = String(req.params[0] || "").replace(/^\/+|\/+$/g, "");
-    const allowed = ALLOWED_TMDB_PATHS.some((re) => re.test(rawPath));
-    if (!allowed) {
-      res.status(400).json({ error: "Invalid TMDB endpoint" });
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    let rawPath = "";
+    try {
+      rawPath = decodeURIComponent(String(req.params[0] || "")).replace(/^\/+|\/+$/g, "");
+    } catch {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(400).json({ error: "Invalid TMDB endpoint encoding" });
       return;
     }
 
-    const apiKey =
-      process.env.TMDB_API_KEY ||
-      process.env.VITE_TMDB_API_KEY ||
-      getQueryString(req.query.api_key).trim();
+    if (!rawPath || rawPath.includes("..") || !ALLOWED_TMDB_PATHS.some((re) => re.test(rawPath))) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(400).json({ error: "Unsupported or invalid TMDB endpoint" });
+      return;
+    }
 
-    if (!apiKey || !/^[a-zA-Z0-9._-]{10,256}$/.test(apiKey)) {
-      res.status(400).json({ error: "Missing or invalid TMDB API key" });
+    const apiKey = (process.env.TMDB_API_KEY || "").trim();
+    if (!apiKey) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(500).json({
+        error: "Server TMDB_API_KEY is not configured. Set TMDB_API_KEY in your environment variables.",
+      });
       return;
     }
 
@@ -102,51 +117,66 @@ async function createServer() {
     const targetUrl = `${TMDB_BASE}/${rawPath}?${params.toString()}`;
     try {
       const upstream = await fetchWithTimeout(targetUrl);
+      const contentType = upstream.headers.get("content-type") || "";
       const bodyText = await upstream.text();
-      res.status(upstream.status);
-      res.setHeader("Content-Type", "application/json; charset=utf-8");
-      if (upstream.ok) {
-        res.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
+
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(bodyText);
+      } catch {
+        res.setHeader("Cache-Control", "no-store");
+        res.status(502).json({
+          error: `TMDB returned an invalid non-JSON response (HTTP ${upstream.status}${
+            contentType ? `, ${contentType}` : ""
+          }).`,
+        });
+        return;
       }
-      res.send(bodyText);
+
+      if (upstream.status === 429) {
+        const retryAfter = upstream.headers.get("retry-after");
+        if (retryAfter) res.setHeader("Retry-After", retryAfter);
+        res.setHeader("Cache-Control", "no-store");
+        const msg =
+          typeof parsedBody === "object" && parsedBody && "status_message" in parsedBody
+            ? String((parsedBody as { status_message?: unknown }).status_message || "")
+            : "";
+        res.status(429).json({
+          error: msg || "TMDB rate limit exceeded. Please try again shortly.",
+        });
+        return;
+      }
+
+      if (!upstream.ok) {
+        res.setHeader("Cache-Control", "no-store");
+        const msg =
+          typeof parsedBody === "object" && parsedBody && "status_message" in parsedBody
+            ? String((parsedBody as { status_message?: unknown }).status_message || "")
+            : "";
+        res.status(upstream.status).json({
+          error: msg || `TMDB request failed (HTTP ${upstream.status}).`,
+        });
+        return;
+      }
+
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
+      res.status(upstream.status).json(parsedBody);
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError";
+      res.setHeader("Cache-Control", "no-store");
       res.status(isAbort ? 504 : 502).json({
-        error: isAbort ? "TMDB upstream timeout" : "TMDB upstream unavailable",
+        error: isAbort
+          ? "TMDB upstream request timed out after 8 seconds."
+          : "Unable to reach TMDB from proxy server.",
       });
     }
   });
 
-  // TMDB Image proxy (bypasses mobile ISP blocks on image.tmdb.org)
-  app.get("/api/tmdb-img/:size/:file", async (req: Request, res: Response) => {
-    const size = String(req.params.size || "");
-    const file = String(req.params.file || "");
-
-    if (!ALLOWED_IMG_SIZES.has(size) || !ALLOWED_IMG_FILE_RE.test(file) || file.includes("..")) {
-      res.status(400).send("Invalid image path");
-      return;
-    }
-
-    const targetUrl = `${TMDB_IMG_BASE}/${size}/${file}`;
-    try {
-      const upstream = await fetchWithTimeout(targetUrl, 10000);
-      if (!upstream.ok) {
-        res.status(upstream.status).send("Image not found");
-        return;
-      }
-      const contentType = upstream.headers.get("content-type") || "image/jpeg";
-      if (!contentType.startsWith("image/")) {
-        res.status(502).send("Invalid upstream content type");
-        return;
-      }
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      res.setHeader("Content-Type", contentType);
-      res.setHeader("Cache-Control", "public, max-age=86400, immutable");
-      res.send(buf);
-    } catch (err) {
-      const isAbort = err instanceof Error && err.name === "AbortError";
-      res.status(isAbort ? 504 : 502).send("Image unavailable");
-    }
+  // Return JSON 404 for unknown /api/* routes instead of serving SPA index.html
+  app.use("/api", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.status(404).json({ error: "API route not found" });
   });
 
   const isProd = process.env.NODE_ENV === "production";

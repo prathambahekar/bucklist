@@ -63,7 +63,6 @@ import {
   searchMovies,
   getPosterUrl,
   getBackdropUrl,
-  getTmdbApiKey,
   detectMediaType,
   normalizePlatformsList,
   fetchTmdbTitleDetails,

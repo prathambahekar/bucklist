@@ -1,4 +1,3 @@
-import { Capacitor } from "@capacitor/core";
 import type { SearchResult } from "../types";
 
 export const POPULAR_OTT_RULES: Array<{ match: string; name: string }> = [
@@ -35,11 +34,9 @@ export const POPULAR_OTT_RULES: Array<{ match: string; name: string }> = [
 
 export function normalizePlatformName(p: string): string | null {
   const lower = (p || "").toLowerCase().trim();
-  // Remove Lionsgate
   if (lower.includes("lionsgate") || lower.includes("lions gate")) {
     return null;
   }
-  // Hulu, HBO Max / Max, Disney+, Hotstar, JioCinema -> JioHotstar
   if (
     lower.includes("disney") ||
     lower.includes("hotstar") ||
@@ -85,13 +82,6 @@ export function filterPopularPlatforms(rawPlatforms: string[]): string[] {
   return Array.from(result);
 }
 
-export const getTmdbApiKey = (): string => {
-  return (
-    import.meta.env.VITE_TMDB_API_KEY ||
-    "9869c47c4b6c6a4990c1c71057aaaf5a"
-  );
-};
-
 // ==========================================
 // LIGHTWEIGHT IN-MEMORY LRU CACHE
 // ==========================================
@@ -112,7 +102,6 @@ class SimpleLRU<K, V> {
       this.cache.delete(key);
       return undefined;
     }
-    // Refresh position for LRU
     this.cache.delete(key);
     this.cache.set(key, item);
     return item.value;
@@ -122,7 +111,6 @@ class SimpleLRU<K, V> {
     if (this.cache.has(key)) {
       this.cache.delete(key);
     } else if (this.cache.size >= this.max) {
-      // Evict oldest item
       const firstKey = this.cache.keys().next().value;
       if (firstKey !== undefined) {
         this.cache.delete(firstKey);
@@ -136,7 +124,6 @@ class SimpleLRU<K, V> {
   }
 }
 
-// Caches for TMDB API endpoints to avoid rate limiting
 const providersCache = new SimpleLRU<string, string[]>(150, 30);
 const searchCache = new SimpleLRU<string, SearchResult[]>(80, 10);
 const categoryCache = new SimpleLRU<string, SearchResult[]>(30, 15);
@@ -144,13 +131,15 @@ const tvDetailsCache = new SimpleLRU<number, any>(100, 20);
 const seasonEpisodesCache = new SimpleLRU<string, any>(150, 20);
 let cachedGenreMap: Map<number, string> | null = null;
 
-const FETCH_TIMEOUT_MS = 8000;
-const TMDB_API_ORIGIN = "https://api.themoviedb.org/3/";
+// ==========================================
+// PROXY ROUTING CONFIGURATION (NO API KEYS IN CLIENT)
+// ==========================================
+const DEFAULT_TMDB_PROXY_BASE = "/api/tmdb";
+const FETCH_TIMEOUT_MS = 10000;
 const API_MODE_STORAGE_KEY = "bucklist_api_mode_v1";
 const CUSTOM_API_BASE_STORAGE_KEY = "bucklist_custom_api_base_v1";
-let tmdbProxyState: "unknown" | "available" | "unavailable" = "unknown";
 
-export type ApiConnectionMode = "auto" | "proxy" | "direct" | "custom";
+export type ApiConnectionMode = "proxy" | "custom";
 
 export function validateCustomApiBaseUrl(
   raw: string
@@ -198,20 +187,17 @@ export function clearApiCaches(): void {
   tvDetailsCache.clear();
   seasonEpisodesCache.clear();
   cachedGenreMap = null;
-  tmdbProxyState = "unknown";
 }
 
 export function getApiConnectionMode(): ApiConnectionMode {
-  if (typeof window === "undefined") return "auto";
+  if (typeof window === "undefined") return "proxy";
   try {
     const val = localStorage.getItem(API_MODE_STORAGE_KEY);
-    if (val === "auto" || val === "proxy" || val === "direct" || val === "custom") {
-      return val;
-    }
+    if (val === "custom") return "custom";
   } catch {
     // ignore storage errors
   }
-  return "auto";
+  return "proxy";
 }
 
 export function setApiConnectionMode(mode: ApiConnectionMode): void {
@@ -253,116 +239,98 @@ export function setCustomApiBaseUrl(raw: string): { valid: boolean; normalized?:
   return check;
 }
 
-function isWebProxyHost(): boolean {
-  if (typeof window === "undefined" || Capacitor.isNativePlatform()) return false;
-  const mode = getApiConnectionMode();
-  if (mode === "direct") return false;
-  if (mode === "proxy") return true;
-  if (tmdbProxyState === "available") return true;
-  if (tmdbProxyState === "unavailable") return false;
-  const host = window.location.hostname;
-  return (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host.endsWith(".run.app")
-  );
+function getActiveTmdbProxyBase(): string {
+  if (getApiConnectionMode() === "custom") {
+    const custom = getCustomApiBaseUrl();
+    if (custom) return custom;
+  }
+  return DEFAULT_TMDB_PROXY_BASE;
 }
 
-function toProxyTmdbUrl(url: string): string | null {
-  if (!url.startsWith(TMDB_API_ORIGIN)) return null;
-  return `/api/tmdb/${url.slice(TMDB_API_ORIGIN.length)}`;
+function buildProxyUrl(path: string, params?: Record<string, string | number | boolean | undefined>, baseOverride?: string): string {
+  const base = (baseOverride || getActiveTmdbProxyBase()).replace(/\/+$/, "");
+  const cleanPath = path.replace(/^\/+/, "");
+  const search = new URLSearchParams();
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && String(v).length > 0) {
+        search.set(k, String(v));
+      }
+    }
+  }
+  const qs = search.toString();
+  return qs ? `${base}/${cleanPath}?${qs}` : `${base}/${cleanPath}`;
 }
 
-function toCustomTmdbUrl(url: string, base: string): string | null {
-  if (!base || !url.startsWith(TMDB_API_ORIGIN)) return null;
-  return `${base.replace(/\/+$/, "")}/${url.slice(TMDB_API_ORIGIN.length)}`;
-}
-
-async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs = FETCH_TIMEOUT_MS,
+  options?: { cache?: RequestCache }
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { signal: controller.signal });
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+      cache: options?.cache,
+    });
   } finally {
     clearTimeout(timer);
   }
 }
 
-// Safe fetch with timeout, custom endpoint/mode routing, server-proxy bypass, and retry
-async function fetchWithRetry(url: string, retries = 2, delayMs = 300): Promise<Response> {
-  const mode = getApiConnectionMode();
+async function fetchTmdbJson<T = any>(
+  path: string,
+  params?: Record<string, string | number | boolean | undefined>,
+  retries = 2,
+  delayMs = 350
+): Promise<T> {
+  const url = buildProxyUrl(path, params);
 
-  if (mode === "custom") {
-    const customBase = getCustomApiBaseUrl();
-    const customUrl = toCustomTmdbUrl(url, customBase);
-    if (customUrl) {
-      try {
-        const customRes = await fetchWithTimeout(customUrl, FETCH_TIMEOUT_MS);
-        if (customRes.status === 429 && retries > 0) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          return fetchWithRetry(url, retries - 1, delayMs * 2);
-        }
-        return customRes;
-      } catch (err) {
-        if (retries > 0) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          return fetchWithRetry(url, retries - 1, delayMs * 2);
-        }
-        throw err;
-      }
-    }
-  }
-
-  const canTryProxy =
-    typeof window !== "undefined" &&
-    !Capacitor.isNativePlatform() &&
-    mode !== "direct" &&
-    (mode === "proxy" || tmdbProxyState !== "unavailable");
-  const proxyUrl = canTryProxy ? toProxyTmdbUrl(url) : null;
-
-  if (proxyUrl) {
-    try {
-      const proxyRes = await fetchWithTimeout(proxyUrl, FETCH_TIMEOUT_MS);
-      const contentType = proxyRes.headers.get("content-type") || "";
-      if (proxyRes.status !== 404 && !contentType.includes("text/html")) {
-        tmdbProxyState = "available";
-        if (proxyRes.status === 429 && retries > 0) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          return fetchWithRetry(url, retries - 1, delayMs * 2);
-        }
-        return proxyRes;
-      }
-      // Static host without Express backend (e.g., Vercel rewrite returning HTML)
-      tmdbProxyState = "unavailable";
-      if (mode === "proxy") {
-        return proxyRes;
-      }
-    } catch (err) {
-      if (mode === "proxy") {
-        if (retries > 0) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          return fetchWithRetry(url, retries - 1, delayMs * 2);
-        }
-        throw err;
-      }
-      // Auto mode: proxy failed or timed out — fall through to direct request
-    }
-  }
-
+  let res: Response;
   try {
-    const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
-    if (res.status === 429 && retries > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-      return fetchWithRetry(url, retries - 1, delayMs * 2);
-    }
-    return res;
+    res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
   } catch (err) {
     if (retries > 0) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
-      return fetchWithRetry(url, retries - 1, delayMs * 2);
+      return fetchTmdbJson<T>(path, params, retries - 1, delayMs * 2);
     }
-    throw err;
+    throw new Error(formatCheckError(err));
   }
+
+  if (res.status === 429 && retries > 0) {
+    const retryAfterHeader = res.headers.get("retry-after");
+    const retrySeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+    const waitMs = Number.isFinite(retrySeconds) && retrySeconds > 0
+      ? Math.min(retrySeconds * 1000, 3000)
+      : delayMs;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    return fetchTmdbJson<T>(path, params, retries - 1, delayMs * 2);
+  }
+
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    throw new Error(
+      `Proxy returned non-JSON response (${contentType || "unknown content"}, HTTP ${res.status}). Verify /api/tmdb is deployed.`
+    );
+  }
+
+  let data: any;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error(`Proxy returned invalid JSON (HTTP ${res.status}).`);
+  }
+
+  if (!res.ok) {
+    const msg = data?.error || data?.status_message || `TMDB request failed (HTTP ${res.status})`;
+    const error = new Error(msg) as Error & { status?: number };
+    error.status = res.status;
+    throw error;
+  }
+
+  return data as T;
 }
 
 async function getGenresMap(): Promise<Map<number, string>> {
@@ -370,32 +338,24 @@ async function getGenresMap(): Promise<Map<number, string>> {
     return cachedGenreMap;
   }
 
-  const tmdbKey = getTmdbApiKey();
   const genreMap = new Map<number, string>();
-
   try {
-    const [movieGenresRes, tvGenresRes] = await Promise.all([
-      fetchWithRetry(
-        `https://api.themoviedb.org/3/genre/movie/list?api_key=${tmdbKey}&language=en-US`,
-        1
-      ).catch(() => null),
-      fetchWithRetry(
-        `https://api.themoviedb.org/3/genre/tv/list?api_key=${tmdbKey}&language=en-US`,
-        1
-      ).catch(() => null),
+    const [movieGenres, tvGenres] = await Promise.all([
+      fetchTmdbJson<{ genres?: { id: number; name: string }[] }>("genre/movie/list", { language: "en-US" }, 1).catch(
+        () => null
+      ),
+      fetchTmdbJson<{ genres?: { id: number; name: string }[] }>("genre/tv/list", { language: "en-US" }, 1).catch(
+        () => null
+      ),
     ]);
 
-    if (movieGenresRes && movieGenresRes.ok) {
-      const gData = await movieGenresRes.json();
-      for (const g of gData.genres || []) genreMap.set(g.id, g.name);
+    for (const g of movieGenres?.genres || []) genreMap.set(g.id, g.name);
+    for (const g of tvGenres?.genres || []) genreMap.set(g.id, g.name);
+    if (genreMap.size > 0) {
+      cachedGenreMap = genreMap;
     }
-    if (tvGenresRes && tvGenresRes.ok) {
-      const gData = await tvGenresRes.json();
-      for (const g of gData.genres || []) genreMap.set(g.id, g.name);
-    }
-    cachedGenreMap = genreMap;
   } catch {
-    // ignore
+    // ignore optional genre lookup errors
   }
 
   return genreMap;
@@ -405,26 +365,22 @@ export async function searchMovies(query: string): Promise<SearchResult[]> {
   const cleanQuery = query.trim().toLowerCase();
   if (!cleanQuery) return [];
 
-  // Check LRU Cache
   const cached = searchCache.get(cleanQuery);
   if (cached) {
     return cached;
   }
 
-  const tmdbKey = getTmdbApiKey();
-
-  const searchRes = await fetchWithRetry(
-    `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(
-      query
-    )}&include_adult=false&language=en-US&page=1`,
+  const data = await fetchTmdbJson<{ results?: any[] }>(
+    "search/multi",
+    {
+      query: query.trim(),
+      include_adult: false,
+      language: "en-US",
+      page: 1,
+    },
     2
   );
 
-  if (!searchRes.ok) {
-    throw new Error(`TMDB search failed (${searchRes.status})`);
-  }
-
-  const data = await searchRes.json();
   const rawResults = (data.results || [])
     .filter(
       (item: { media_type?: string }) =>
@@ -455,38 +411,34 @@ export async function searchMovies(query: string): Promise<SearchResult[]> {
         let rawPlatforms: string[] = providersCache.get(providerCacheKey) || [];
         if (rawPlatforms.length === 0) {
           try {
-            const provRes = await fetchWithRetry(
-              `https://api.themoviedb.org/3/${endpoint}/${m.id}/watch/providers?api_key=${tmdbKey}`,
+            const provData = await fetchTmdbJson<{ results?: Record<string, { flatrate?: { provider_name: string }[] }> }>(
+              `${endpoint}/${m.id}/watch/providers`,
+              undefined,
               1
             );
-            if (provRes && provRes.ok) {
-              const provData = await provRes.json();
-              const regions = provData.results || {};
-              const platformSet = new Set<string>();
+            const regions = provData.results || {};
+            const platformSet = new Set<string>();
 
-              for (const regionCode of ["IN", "US", "GB", "CA"]) {
-                const region = regions[regionCode];
-                if (region?.flatrate) {
-                  for (const p of region.flatrate as { provider_name: string }[]) {
-                    platformSet.add(p.provider_name);
-                  }
+            for (const regionCode of ["IN", "US", "GB", "CA"]) {
+              const region = regions[regionCode];
+              if (region?.flatrate) {
+                for (const p of region.flatrate) {
+                  platformSet.add(p.provider_name);
                 }
               }
-
-              if (platformSet.size === 0) {
-                const firstRegion = Object.values(regions)[0] as
-                  | { flatrate?: { provider_name: string }[] }
-                  | undefined;
-                if (firstRegion?.flatrate) {
-                  for (const p of firstRegion.flatrate) {
-                    platformSet.add(p.provider_name);
-                  }
-                }
-              }
-
-              rawPlatforms = Array.from(platformSet);
-              providersCache.set(providerCacheKey, rawPlatforms);
             }
+
+            if (platformSet.size === 0) {
+              const firstRegion = Object.values(regions)[0];
+              if (firstRegion?.flatrate) {
+                for (const p of firstRegion.flatrate) {
+                  platformSet.add(p.provider_name);
+                }
+              }
+            }
+
+            rawPlatforms = Array.from(platformSet);
+            providersCache.set(providerCacheKey, rawPlatforms);
           } catch {
             // Optional provider fetch fallback
           }
@@ -497,7 +449,7 @@ export async function searchMovies(query: string): Promise<SearchResult[]> {
           title: (isTv ? m.name : m.title) || "Untitled",
           poster_path: m.poster_path,
           release_year: releaseDate ? releaseDate.substring(0, 4) : null,
-          media_type: isTv ? "tv" : "movie",
+          media_type: (isTv ? "tv" : "movie") as "tv" | "movie",
           overview: m.overview || null,
           genres: (m.genre_ids || [])
             .map((id) => genreMap.get(id))
@@ -520,27 +472,39 @@ export async function fetchCategorySuggestions(
     return cached;
   }
 
-  const tmdbKey = getTmdbApiKey();
-  let url = "";
-
+  let data: { results?: any[] };
   if (category === "anime") {
-    // TMDB discover with Japanese animation genre 16
-    url = `https://api.themoviedb.org/3/discover/tv?api_key=${tmdbKey}&language=en-US&sort_by=popularity.desc&with_genres=16&with_original_language=ja&page=1`;
+    data = await fetchTmdbJson<{ results?: any[] }>(
+      "discover/tv",
+      {
+        language: "en-US",
+        sort_by: "popularity.desc",
+        with_genres: 16,
+        with_original_language: "ja",
+        page: 1,
+      },
+      2
+    );
   } else if (category === "movie") {
-    url = `https://api.themoviedb.org/3/trending/movie/week?api_key=${tmdbKey}&language=en-US&page=1`;
+    data = await fetchTmdbJson<{ results?: any[] }>(
+      "trending/movie/week",
+      { language: "en-US", page: 1 },
+      2
+    );
   } else if (category === "tv") {
-    url = `https://api.themoviedb.org/3/trending/tv/week?api_key=${tmdbKey}&language=en-US&page=1`;
+    data = await fetchTmdbJson<{ results?: any[] }>(
+      "trending/tv/week",
+      { language: "en-US", page: 1 },
+      2
+    );
   } else {
-    url = `https://api.themoviedb.org/3/trending/all/week?api_key=${tmdbKey}&language=en-US&page=1`;
+    data = await fetchTmdbJson<{ results?: any[] }>(
+      "trending/all/week",
+      { language: "en-US", page: 1 },
+      2
+    );
   }
 
-  const searchRes = await fetchWithRetry(url, 2);
-
-  if (!searchRes.ok) {
-    throw new Error(`TMDB suggestions failed (${searchRes.status})`);
-  }
-
-  const data = await searchRes.json();
   const rawResults = (data.results || [])
     .filter(
       (item: { media_type?: string }) =>
@@ -577,44 +541,39 @@ export async function fetchCategorySuggestions(
         let rawPlatforms: string[] = providersCache.get(providerCacheKey) || [];
         if (rawPlatforms.length === 0) {
           try {
-            const provRes = await fetchWithRetry(
-              `https://api.themoviedb.org/3/${provEndpoint}/${m.id}/watch/providers?api_key=${tmdbKey}`,
+            const provData = await fetchTmdbJson<{ results?: Record<string, { flatrate?: { provider_name: string }[] }> }>(
+              `${provEndpoint}/${m.id}/watch/providers`,
+              undefined,
               1
             );
-            if (provRes && provRes.ok) {
-              const provData = await provRes.json();
-              const regions = provData.results || {};
-              const platformSet = new Set<string>();
+            const regions = provData.results || {};
+            const platformSet = new Set<string>();
 
-              for (const regionCode of ["IN", "US", "GB", "CA"]) {
-                const region = regions[regionCode];
-                if (region?.flatrate) {
-                  for (const p of region.flatrate as { provider_name: string }[]) {
-                    platformSet.add(p.provider_name);
-                  }
+            for (const regionCode of ["IN", "US", "GB", "CA"]) {
+              const region = regions[regionCode];
+              if (region?.flatrate) {
+                for (const p of region.flatrate) {
+                  platformSet.add(p.provider_name);
                 }
               }
-
-              if (platformSet.size === 0) {
-                const firstRegion = Object.values(regions)[0] as
-                  | { flatrate?: { provider_name: string }[] }
-                  | undefined;
-                if (firstRegion?.flatrate) {
-                  for (const p of firstRegion.flatrate) {
-                    platformSet.add(p.provider_name);
-                  }
-                }
-              }
-
-              rawPlatforms = Array.from(platformSet);
-              providersCache.set(providerCacheKey, rawPlatforms);
             }
+
+            if (platformSet.size === 0) {
+              const firstRegion = Object.values(regions)[0];
+              if (firstRegion?.flatrate) {
+                for (const p of firstRegion.flatrate) {
+                  platformSet.add(p.provider_name);
+                }
+              }
+            }
+
+            rawPlatforms = Array.from(platformSet);
+            providersCache.set(providerCacheKey, rawPlatforms);
           } catch {
             // Optional provider fetch
           }
         }
 
-        // If anime, ensure "Animation" is in genres
         const itemGenres = (m.genre_ids || [])
           .map((id) => genreMap.get(id))
           .filter((g): g is string => Boolean(g));
@@ -628,7 +587,7 @@ export async function fetchCategorySuggestions(
           title: (isTv ? m.name : m.title) || "Untitled",
           poster_path: m.poster_path,
           release_year: releaseDate ? releaseDate.substring(0, 4) : null,
-          media_type: isTv ? "tv" : "movie",
+          media_type: (isTv ? "tv" : "movie") as "tv" | "movie",
           overview: m.overview || null,
           genres: itemGenres,
           platforms: filterPopularPlatforms(rawPlatforms),
@@ -647,6 +606,7 @@ export async function fetchTrendingTitles(
   return fetchCategorySuggestions(mediaType);
 }
 
+// Direct TMDB image CDN (works across Android Chrome, Samsung Internet, and desktop)
 export const POSTER_BASE = "https://image.tmdb.org/t/p/w342";
 export const BACKDROP_BASE = "https://image.tmdb.org/t/p/w780";
 export const STILL_BASE = "https://image.tmdb.org/t/p/w300";
@@ -662,10 +622,10 @@ function formatTmdbImageUrl(rawPath: string | null | undefined, size: "w300" | "
     cleanPath = cleanPath.replace(`http://image.tmdb.org/t/p/${size}`, "");
   }
 
-  // If already a full TMDB image URL, extract the filename so we can proxy on blocked mobile networks
-  const tmdbImgMatch = cleanPath.match(/^https?:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\/([a-zA-Z0-9._-]+\.(?:jpg|jpeg|png|webp))$/i);
-  if (tmdbImgMatch) {
-    return isWebProxyHost() ? `/api/tmdb-img/${size}/${tmdbImgMatch[2]}` : cleanPath;
+  // Upgrade legacy proxied image paths back to direct TMDB CDN URLs
+  const proxiedMatch = cleanPath.match(/^\/api\/tmdb-img\/(w\d+|original)\/([a-zA-Z0-9._-]+\.(?:jpg|jpeg|png|webp))$/i);
+  if (proxiedMatch) {
+    return `${base}/${proxiedMatch[2]}`;
   }
 
   if (
@@ -678,9 +638,6 @@ function formatTmdbImageUrl(rawPath: string | null | undefined, size: "w300" | "
   }
 
   const normalized = cleanPath.replace(/^\/+/, "");
-  if (isWebProxyHost() && /^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(normalized)) {
-    return `/api/tmdb-img/${size}/${normalized}`;
-  }
   return `${base}/${normalized}`;
 }
 
@@ -697,13 +654,15 @@ export function getStillUrl(stillPath?: string | null): string | null {
 }
 
 export async function fetchTmdbTitleDetails(type: "tv" | "movie", tmdbId: number) {
-  const tmdbKey = getTmdbApiKey();
-  const res = await fetchWithRetry(
-    `https://api.themoviedb.org/3/${type}/${tmdbId}?api_key=${tmdbKey}&append_to_response=credits,videos&language=en-US`,
-    1
-  );
-  if (!res.ok) return null;
-  return res.json();
+  try {
+    return await fetchTmdbJson(
+      `${type}/${tmdbId}`,
+      { append_to_response: "credits,videos", language: "en-US" },
+      1
+    );
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchTvSeriesDetails(tmdbId: number) {
@@ -712,14 +671,8 @@ export async function fetchTvSeriesDetails(tmdbId: number) {
     return cached;
   }
 
-  const tmdbKey = getTmdbApiKey();
   try {
-    const res = await fetchWithRetry(
-      `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=${tmdbKey}&language=en-US`,
-      2
-    );
-    if (!res.ok) throw new Error(`TV details HTTP ${res.status}`);
-    const data = await res.json();
+    const data = await fetchTmdbJson(`tv/${tmdbId}`, { language: "en-US" }, 2);
     tvDetailsCache.set(tmdbId, data);
     return data;
   } catch (err) {
@@ -733,72 +686,37 @@ export async function detectMediaType(
   title?: string,
   releaseYear?: string | null
 ): Promise<"tv" | "movie"> {
-  const tmdbKey = getTmdbApiKey();
   try {
-    // Check both movie and tv endpoints concurrently to accurately determine the media type
-    const [movieRes, tvRes] = await Promise.all([
-      fetchWithRetry(
-        `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${tmdbKey}&language=en-US`,
-        1
-      ).catch(() => null),
-      fetchWithRetry(
-        `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=${tmdbKey}&language=en-US`,
-        1
-      ).catch(() => null),
+    const [movieData, tvData] = await Promise.all([
+      fetchTmdbJson(`movie/${tmdbId}`, { language: "en-US" }, 1).catch(() => null),
+      fetchTmdbJson(`tv/${tmdbId}`, { language: "en-US" }, 1).catch(() => null),
     ]);
 
-    const isMovieValid = movieRes && movieRes.ok;
-    const isTvValid = tvRes && tvRes.ok;
+    if (movieData && !tvData) return "movie";
+    if (tvData && !movieData) return "tv";
 
-    if (isMovieValid && !isTvValid) {
-      return "movie";
-    }
-    if (isTvValid && !isMovieValid) {
-      return "tv";
-    }
-
-    if (isMovieValid && isTvValid) {
-      // Both exist with this ID (TMDB IDs overlap between movies and tv series!)
-      const movieData = await movieRes.json();
-      const tvData = await tvRes.json();
-
-      // If a title was provided, match against titles
+    if (movieData && tvData) {
       if (title) {
         const titleLower = title.toLowerCase().trim();
         const movieTitleLower = (movieData.title || "").toLowerCase().trim();
         const tvNameLower = (tvData.name || "").toLowerCase().trim();
 
-        if (movieTitleLower === titleLower && tvNameLower !== titleLower) {
-          return "movie";
-        }
-        if (tvNameLower === titleLower && movieTitleLower !== titleLower) {
-          return "tv";
-        }
+        if (movieTitleLower === titleLower && tvNameLower !== titleLower) return "movie";
+        if (tvNameLower === titleLower && movieTitleLower !== titleLower) return "tv";
       }
 
-      // Match against release year if available
       if (releaseYear) {
         const movieYear = (movieData.release_date || "").substring(0, 4);
         const tvYear = (tvData.first_air_date || "").substring(0, 4);
-        if (movieYear === releaseYear && tvYear !== releaseYear) {
-          return "movie";
-        }
-        if (tvYear === releaseYear && movieYear !== releaseYear) {
-          return "tv";
-        }
+        if (movieYear === releaseYear && tvYear !== releaseYear) return "movie";
+        if (tvYear === releaseYear && movieYear !== releaseYear) return "tv";
       }
 
-      // Default to movie if vote count is significantly higher on movie
       const movieVotes = movieData.vote_count || 0;
       const tvVotes = tvData.vote_count || 0;
-      if (movieVotes > tvVotes * 2) {
-        return "movie";
-      }
-      if (tvVotes > movieVotes * 2) {
-        return "tv";
-      }
+      if (movieVotes > tvVotes * 2) return "movie";
+      if (tvVotes > movieVotes * 2) return "tv";
 
-      // Check if tvData actually has regular seasons and episodes
       if (tvData.number_of_episodes && tvData.number_of_episodes > 0 && !movieData.runtime) {
         return "tv";
       }
@@ -817,36 +735,31 @@ export async function fetchTvSeasonEpisodes(tmdbId: number, seasonNumber: number
     return cached;
   }
 
-  const tmdbKey = getTmdbApiKey();
   try {
-    const res = await fetchWithRetry(
-      `https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNumber}?api_key=${tmdbKey}&language=en-US`,
+    const data = await fetchTmdbJson(
+      `tv/${tmdbId}/season/${seasonNumber}`,
+      { language: "en-US" },
       2
     );
-    if (!res.ok) {
-      // If 404 or other status, try without language
-      const fallbackRes = await fetchWithRetry(
-        `https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNumber}?api_key=${tmdbKey}`,
-        1
-      );
-      if (!fallbackRes.ok) {
-        throw new Error(`TMDB season ${seasonNumber} HTTP ${res.status}`);
-      }
-      const fallbackData = await fallbackRes.json();
-      seasonEpisodesCache.set(cacheKey, fallbackData);
-      return fallbackData;
-    }
-    const data = await res.json();
     seasonEpisodesCache.set(cacheKey, data);
     return data;
-  } catch (err) {
-    console.warn(`[TMDB] fetchTvSeasonEpisodes failed for tv/${tmdbId}/season/${seasonNumber}:`, err);
-    return { episodes: [] };
+  } catch {
+    try {
+      const fallbackData = await fetchTmdbJson(`tv/${tmdbId}/season/${seasonNumber}`, undefined, 1);
+      seasonEpisodesCache.set(cacheKey, fallbackData);
+      return fallbackData;
+    } catch (err) {
+      console.warn(`[TMDB] fetchTvSeasonEpisodes failed for tv/${tmdbId}/season/${seasonNumber}:`, err);
+      return { episodes: [] };
+    }
   }
 }
 
+// ==========================================
+// API DIAGNOSTIC CHECKS
+// ==========================================
 export interface ApiCheckItem {
-  id: "proxy" | "tmdb-proxy" | "tmdb-direct" | "tmdb-custom" | "images";
+  id: "proxy" | "tmdb-proxy" | "tmdb-custom" | "images";
   label: string;
   ok: boolean;
   statusCode?: number;
@@ -868,10 +781,10 @@ function formatCheckError(err: unknown, timeoutMs = FETCH_TIMEOUT_MS): string {
   }
   if (err instanceof Error) {
     if (err.name === "AbortError") {
-      return `Timed out after ${Math.round(timeoutMs / 1000)}s (may be blocked by ISP or slow network).`;
+      return `Timed out after ${Math.round(timeoutMs / 1000)}s (slow network or blocked route).`;
     }
     if (err.name === "TypeError" && /fetch|network/i.test(err.message)) {
-      return "Network error — request blocked or unreachable (possible ISP/DNS block or CORS issue).";
+      return "Network error — request blocked or unreachable (check connection or CORS).";
     }
     return err.message || err.name;
   }
@@ -881,12 +794,12 @@ function formatCheckError(err: unknown, timeoutMs = FETCH_TIMEOUT_MS): string {
 async function readErrorMessageFromResponse(res: Response): Promise<string> {
   try {
     const contentType = res.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
+    if (contentType.toLowerCase().includes("application/json")) {
       const data = (await res.json()) as { status_message?: string; error?: string; message?: string };
-      const msg = data.status_message || data.error || data.message;
+      const msg = data.error || data.status_message || data.message;
       if (msg) return `HTTP ${res.status}: ${msg}`;
-    } else if (contentType.includes("text/html")) {
-      return `HTTP ${res.status}: Received HTML instead of JSON (server route missing).`;
+    } else if (contentType.toLowerCase().includes("text/html")) {
+      return `HTTP ${res.status}: Received HTML instead of JSON — serverless /api route is missing or rewritten to index.html.`;
     }
   } catch {
     // ignore parse failures
@@ -895,15 +808,14 @@ async function readErrorMessageFromResponse(res: Response): Promise<string> {
 }
 
 export async function checkApiConnection(): Promise<ApiCheckReport> {
-  const isNative = Capacitor.isNativePlatform();
   const online = typeof navigator === "undefined" ? true : navigator.onLine;
-  const tmdbKey = getTmdbApiKey();
-  const items: ApiCheckItem[] = [];
+  const activeMode = getApiConnectionMode();
+  const customBase = getCustomApiBaseUrl();
 
   const testProxyHealth = async (): Promise<ApiCheckItem> => {
     const start = performance.now();
     try {
-      const res = await fetchWithTimeout("/api/health", 5000);
+      const res = await fetchWithTimeout("/api/health", 6000, { cache: "no-store" });
       const latencyMs = Math.round(performance.now() - start);
       const contentType = res.headers.get("content-type") || "";
       if (!res.ok) {
@@ -916,17 +828,29 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
           error: await readErrorMessageFromResponse(res),
         };
       }
-      if (!contentType.includes("application/json")) {
+      if (!contentType.toLowerCase().includes("application/json")) {
         return {
           id: "proxy",
           label: "Server Proxy",
           ok: false,
           statusCode: res.status,
           latencyMs,
-          error: "Proxy backend not detected (static hosting mode).",
+          error: "Proxy backend not detected (received HTML instead of JSON).",
         };
       }
-      const data = (await res.json()) as { ok?: boolean };
+      let data: { ok?: boolean; tmdbKeyConfigured?: boolean };
+      try {
+        data = (await res.json()) as { ok?: boolean; tmdbKeyConfigured?: boolean };
+      } catch {
+        return {
+          id: "proxy",
+          label: "Server Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: "Proxy health endpoint returned malformed JSON.",
+        };
+      }
       if (!data.ok) {
         return {
           id: "proxy",
@@ -937,6 +861,16 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
           error: "Server returned unexpected health response.",
         };
       }
+      if (data.tmdbKeyConfigured === false) {
+        return {
+          id: "proxy",
+          label: "Server Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: "Proxy is running, but TMDB_API_KEY is not set in server environment variables.",
+        };
+      }
       return { id: "proxy", label: "Server Proxy", ok: true, statusCode: res.status, latencyMs };
     } catch (err) {
       return {
@@ -944,54 +878,74 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
         label: "Server Proxy",
         ok: false,
         latencyMs: Math.round(performance.now() - start),
-        error: formatCheckError(err, 5000),
+        error: formatCheckError(err, 6000),
       };
     }
   };
 
-  const testTmdbViaProxy = async (): Promise<ApiCheckItem> => {
+  const testTmdbEndpoint = async (
+    id: "tmdb-proxy" | "tmdb-custom",
+    label: string,
+    baseOverride?: string
+  ): Promise<ApiCheckItem> => {
     const start = performance.now();
     try {
-      const url = `/api/tmdb/trending/all/week?api_key=${encodeURIComponent(tmdbKey)}&language=en-US&page=1`;
-      const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
+      const url = buildProxyUrl(
+        "trending/all/week",
+        { language: "en-US", page: 1 },
+        baseOverride || DEFAULT_TMDB_PROXY_BASE
+      );
+      const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS, { cache: "no-store" });
       const latencyMs = Math.round(performance.now() - start);
       const contentType = res.headers.get("content-type") || "";
       if (!res.ok) {
         return {
-          id: "tmdb-proxy",
-          label: "TMDB via Proxy",
+          id,
+          label,
           ok: false,
           statusCode: res.status,
           latencyMs,
           error: await readErrorMessageFromResponse(res),
         };
       }
-      if (!contentType.includes("application/json")) {
+      if (!contentType.toLowerCase().includes("application/json")) {
         return {
-          id: "tmdb-proxy",
-          label: "TMDB via Proxy",
+          id,
+          label,
           ok: false,
           statusCode: res.status,
           latencyMs,
-          error: "Received HTML instead of JSON — server proxy route unavailable.",
+          error: "Received HTML or non-JSON instead of TMDB JSON — serverless route unavailable.",
         };
       }
-      const data = (await res.json()) as { results?: unknown[]; status_message?: string };
-      if (!Array.isArray(data.results)) {
+      let data: { results?: unknown[]; status_message?: string; error?: string };
+      try {
+        data = (await res.json()) as { results?: unknown[]; status_message?: string; error?: string };
+      } catch {
         return {
-          id: "tmdb-proxy",
-          label: "TMDB via Proxy",
+          id,
+          label,
           ok: false,
           statusCode: res.status,
           latencyMs,
-          error: data.status_message || "TMDB returned unexpected data format.",
+          error: "Proxy returned malformed JSON.",
         };
       }
-      return { id: "tmdb-proxy", label: "TMDB via Proxy", ok: true, statusCode: res.status, latencyMs };
+      if (!Array.isArray(data.results) || data.results.length === 0) {
+        return {
+          id,
+          label,
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: data.error || data.status_message || "TMDB returned invalid or empty results JSON.",
+        };
+      }
+      return { id, label, ok: true, statusCode: res.status, latencyMs };
     } catch (err) {
       return {
-        id: "tmdb-proxy",
-        label: "TMDB via Proxy",
+        id,
+        label,
         ok: false,
         latencyMs: Math.round(performance.now() - start),
         error: formatCheckError(err),
@@ -999,57 +953,16 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
     }
   };
 
-  const testTmdbDirect = async (): Promise<ApiCheckItem> => {
+  const testPosterImageCdn = async (): Promise<ApiCheckItem> => {
     const start = performance.now();
+    const imgUrl = "https://image.tmdb.org/t/p/w342/wwemzKWzjKYJFfCeiB57q3r4Bcm.png";
     try {
-      const url = `https://api.themoviedb.org/3/trending/all/week?api_key=${encodeURIComponent(tmdbKey)}&language=en-US&page=1`;
-      const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
-      const latencyMs = Math.round(performance.now() - start);
-      if (!res.ok) {
-        return {
-          id: "tmdb-direct",
-          label: "TMDB Direct",
-          ok: false,
-          statusCode: res.status,
-          latencyMs,
-          error: await readErrorMessageFromResponse(res),
-        };
-      }
-      const data = (await res.json()) as { results?: unknown[]; status_message?: string };
-      if (!Array.isArray(data.results)) {
-        return {
-          id: "tmdb-direct",
-          label: "TMDB Direct",
-          ok: false,
-          statusCode: res.status,
-          latencyMs,
-          error: data.status_message || "TMDB returned unexpected data format.",
-        };
-      }
-      return { id: "tmdb-direct", label: "TMDB Direct", ok: true, statusCode: res.status, latencyMs };
-    } catch (err) {
-      return {
-        id: "tmdb-direct",
-        label: "TMDB Direct",
-        ok: false,
-        latencyMs: Math.round(performance.now() - start),
-        error: formatCheckError(err),
-      };
-    }
-  };
-
-  const testPosterImage = async (useProxy: boolean): Promise<ApiCheckItem> => {
-    const start = performance.now();
-    const imgUrl = useProxy
-      ? "/api/tmdb-img/w342/wwemzKWzjKYJFfCeiB57q3r4Bcm.png"
-      : "https://image.tmdb.org/t/p/w342/wwemzKWzjKYJFfCeiB57q3r4Bcm.png";
-    try {
-      const res = await fetchWithTimeout(imgUrl, FETCH_TIMEOUT_MS);
+      const res = await fetchWithTimeout(imgUrl, FETCH_TIMEOUT_MS, { cache: "no-store" });
       const latencyMs = Math.round(performance.now() - start);
       if (!res.ok) {
         return {
           id: "images",
-          label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+          label: "Poster Images (CDN)",
           ok: false,
           statusCode: res.status,
           latencyMs,
@@ -1060,7 +973,7 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
       if (!contentType.startsWith("image/")) {
         return {
           id: "images",
-          label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+          label: "Poster Images (CDN)",
           ok: false,
           statusCode: res.status,
           latencyMs,
@@ -1069,7 +982,7 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
       }
       return {
         id: "images",
-        label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+        label: "Poster Images (CDN)",
         ok: true,
         statusCode: res.status,
         latencyMs,
@@ -1077,7 +990,7 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
     } catch (err) {
       return {
         id: "images",
-        label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+        label: "Poster Images (CDN)",
         ok: false,
         latencyMs: Math.round(performance.now() - start),
         error: formatCheckError(err),
@@ -1085,81 +998,20 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
     }
   };
 
-  const testCustomEndpoint = async (base: string): Promise<ApiCheckItem> => {
-    const start = performance.now();
-    try {
-      const url = `${base.replace(/\/+$/, "")}/trending/all/week?api_key=${encodeURIComponent(tmdbKey)}&language=en-US&page=1`;
-      const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
-      const latencyMs = Math.round(performance.now() - start);
-      const contentType = res.headers.get("content-type") || "";
-      if (!res.ok) {
-        return {
-          id: "tmdb-custom",
-          label: "Custom API Endpoint",
-          ok: false,
-          statusCode: res.status,
-          latencyMs,
-          error: await readErrorMessageFromResponse(res),
-        };
-      }
-      if (!contentType.includes("application/json")) {
-        return {
-          id: "tmdb-custom",
-          label: "Custom API Endpoint",
-          ok: false,
-          statusCode: res.status,
-          latencyMs,
-          error: "Expected JSON response from custom endpoint.",
-        };
-      }
-      const data = (await res.json()) as { results?: unknown[]; status_message?: string };
-      if (!Array.isArray(data.results)) {
-        return {
-          id: "tmdb-custom",
-          label: "Custom API Endpoint",
-          ok: false,
-          statusCode: res.status,
-          latencyMs,
-          error: data.status_message || "Custom endpoint returned unexpected data format.",
-        };
-      }
-      return { id: "tmdb-custom", label: "Custom API Endpoint", ok: true, statusCode: res.status, latencyMs };
-    } catch (err) {
-      return {
-        id: "tmdb-custom",
-        label: "Custom API Endpoint",
-        ok: false,
-        latencyMs: Math.round(performance.now() - start),
-        error: formatCheckError(err),
-      };
-    }
-  };
+  const [proxyRes, tmdbProxyRes, customRes, imgRes] = await Promise.all([
+    testProxyHealth(),
+    testTmdbEndpoint("tmdb-proxy", "TMDB via Proxy", DEFAULT_TMDB_PROXY_BASE),
+    customBase ? testTmdbEndpoint("tmdb-custom", "Custom API Endpoint", customBase) : Promise.resolve(null),
+    testPosterImageCdn(),
+  ]);
 
-  const activeMode = getApiConnectionMode();
-  const customBase = getCustomApiBaseUrl();
+  const items: ApiCheckItem[] = [proxyRes, tmdbProxyRes];
+  if (customRes) items.push(customRes);
+  items.push(imgRes);
 
-  if (isNative) {
-    const checks: Promise<ApiCheckItem>[] = [testTmdbDirect(), testPosterImage(false)];
-    if (customBase) checks.push(testCustomEndpoint(customBase));
-    items.push(...(await Promise.all(checks)));
-  } else {
-    const [proxyRes, tmdbProxyRes, tmdbDirectRes, customRes] = await Promise.all([
-      testProxyHealth(),
-      testTmdbViaProxy(),
-      testTmdbDirect(),
-      customBase ? testCustomEndpoint(customBase) : Promise.resolve(null),
-    ]);
-    const useProxyImages = activeMode === "direct" ? false : proxyRes.ok;
-    const imgRes = await testPosterImage(useProxyImages);
-    items.push(proxyRes, tmdbProxyRes, tmdbDirectRes);
-    if (customRes) items.push(customRes);
-    items.push(imgRes);
-  }
-
-  const tmdbProxyOk = items.find((i) => i.id === "tmdb-proxy")?.ok ?? false;
-  const tmdbDirectOk = items.find((i) => i.id === "tmdb-direct")?.ok ?? false;
-  const tmdbCustomOk = items.find((i) => i.id === "tmdb-custom")?.ok ?? false;
-  const imagesOk = items.find((i) => i.id === "images")?.ok ?? false;
+  const proxyOk = proxyRes.ok && tmdbProxyRes.ok;
+  const customOk = customRes?.ok ?? false;
+  const imagesOk = imgRes.ok;
 
   let overall: "ok" | "partial" | "error";
   let summary: string;
@@ -1170,34 +1022,29 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
   } else if (activeMode === "custom") {
     if (!customBase) {
       overall = "error";
-      summary = "Custom mode is selected, but no custom API URL is saved.";
-    } else if (tmdbCustomOk && imagesOk) {
+      summary = "Custom mode is selected, but no custom proxy URL is saved.";
+    } else if (customOk && imagesOk) {
       overall = "ok";
-      summary = "Custom API endpoint and images are working.";
-    } else if (tmdbCustomOk) {
+      summary = "Custom proxy endpoint and TMDB image CDN are working.";
+    } else if (customOk) {
       overall = "partial";
-      summary = "Custom API endpoint works, but poster images failed to load.";
+      summary = "Custom proxy works, but TMDB poster images failed to load.";
     } else {
       overall = "error";
-      summary = "Custom API endpoint failed. See the error below.";
+      summary = "Custom proxy endpoint failed. See the error below.";
     }
-  } else if ((tmdbProxyOk || tmdbDirectOk || tmdbCustomOk) && imagesOk) {
-    if (!isNative && !tmdbDirectOk && tmdbProxyOk) {
-      overall = "partial";
-      summary = "Direct TMDB is blocked on this network, but the server proxy is working.";
-    } else if (!isNative && !tmdbProxyOk && tmdbDirectOk) {
-      overall = "partial";
-      summary = "Direct TMDB is working, but the server proxy is unavailable.";
-    } else {
-      overall = "ok";
-      summary = "All API checks passed.";
-    }
-  } else if (tmdbProxyOk || tmdbDirectOk || tmdbCustomOk) {
+  } else if (proxyOk && imagesOk) {
+    overall = "ok";
+    summary = "TMDB proxy and image CDN are working properly.";
+  } else if (tmdbProxyRes.ok && !imagesOk) {
     overall = "partial";
-    summary = "Movie data loads, but poster images failed to load.";
+    summary = "Movie data loads via proxy, but poster images failed to load.";
+  } else if (!tmdbProxyRes.ok && imagesOk) {
+    overall = "error";
+    summary = "Poster CDN works, but TMDB proxy failed. See the errors below.";
   } else {
     overall = "error";
-    summary = "Unable to reach TMDB. See the errors below.";
+    summary = "Unable to reach TMDB proxy. See the errors below.";
   }
 
   return {
@@ -1212,4 +1059,3 @@ export async function checkApiConnection(): Promise<ApiCheckReport> {
     items,
   };
 }
-

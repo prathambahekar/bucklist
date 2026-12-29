@@ -32,6 +32,7 @@ import {
   Flame,
   ArrowUpDown,
   Users,
+  Shuffle,
 } from "lucide-react";
 import {
   getStoredTheme,
@@ -66,6 +67,7 @@ import {
   detectMediaType,
   normalizePlatformsList,
   fetchTmdbTitleDetails,
+  fetchRecommendations,
 } from "./lib/api";
 import { EpisodeDrawer } from "./components/EpisodeDrawer";
 import { StarRating } from "./components/StarRating";
@@ -83,6 +85,7 @@ import { SwipeableMovieCard } from "./components/SwipeableMovieCard";
 import { BatchManagementBar } from "./components/BatchManagementBar";
 import { PriorityBadge } from "./components/PriorityBadge";
 import { FilterDrawer } from "./components/FilterDrawer";
+import { SoloPickModal, type SoloPickFilter } from "./components/SoloPickModal";
 import {
   type WatchlistMovie,
   type SearchResult,
@@ -250,6 +253,11 @@ export default function App() {
   const [genreModalOpen, setGenreModalOpen] = useState(false);
   const [detailExtraLoading, setDetailExtraLoading] = useState(false);
   const [detailExtra, setDetailExtra] = useState<MovieDetailExtra | null>(null);
+  const [detailRecommendations, setDetailRecommendations] = useState<SearchResult[]>([]);
+  const [detailRecsLoading, setDetailRecsLoading] = useState(false);
+  const detailScrollRef = useRef<HTMLDivElement | null>(null);
+  const [soloPickMovie, setSoloPickMovie] = useState<WatchlistMovie | null>(null);
+  const [soloPickFilter, setSoloPickFilter] = useState<SoloPickFilter>("all");
 
   // Filter & Sort
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
@@ -804,84 +812,116 @@ export default function App() {
     }
   }, []);
 
-  // Fetch extra details when detail modal opens
+  // Fetch extra details & recommendations when detail modal opens
   useEffect(() => {
     if (!detailMovie?.tmdb_id) {
       setDetailExtra(null);
       setDetailExtraLoading(false);
+      setDetailRecommendations([]);
+      setDetailRecsLoading(false);
       return;
     }
 
+    let cancelled = false;
+    const tmdbId = detailMovie.tmdb_id;
     const primaryType = detailMovie.media_type === "tv" ? "tv" : "movie";
     const secondaryType = primaryType === "tv" ? "movie" : "tv";
 
-    async function fetchTmdbDetail(type: "tv" | "movie") {
-      return fetchTmdbTitleDetails(type, detailMovie!.tmdb_id);
+    if (detailScrollRef.current) {
+      detailScrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
     }
+    setDetailRecommendations([]);
+    setDetailRecsLoading(true);
 
     (async () => {
       setDetailExtraLoading(true);
       try {
-        let data = await fetchTmdbDetail(primaryType);
+        let data = await fetchTmdbTitleDetails(primaryType, tmdbId);
+        let resolvedType: "tv" | "movie" = primaryType;
         if (!data || (!data.overview && !data.backdrop_path)) {
-          const fallbackData = await fetchTmdbDetail(secondaryType);
-          if (fallbackData) data = fallbackData;
-        }
-
-        if (!data) return;
-        const isTv = data.number_of_seasons !== undefined || primaryType === "tv";
-        let runtimeStr = "";
-        if (isTv) {
-          if (data.number_of_seasons) {
-            runtimeStr = `${data.number_of_seasons} Season${data.number_of_seasons > 1 ? "s" : ""}`;
-            if (data.number_of_episodes) {
-              runtimeStr += ` • ${data.number_of_episodes} Ep`;
-            }
+          const fallbackData = await fetchTmdbTitleDetails(secondaryType, tmdbId);
+          if (fallbackData) {
+            data = fallbackData;
+            resolvedType = secondaryType;
           }
-        } else if (data.runtime) {
-          const hrs = Math.floor(data.runtime / 60);
-          const mins = data.runtime % 60;
-          runtimeStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
         }
 
-        const castList = (data.credits?.cast || [])
-          .slice(0, 5)
-          .map((c: { name: string }) => c.name);
+        if (cancelled) return;
 
-        const directorObj = (data.credits?.crew || []).find(
-          (c: { job: string }) => c.job === "Director"
-        );
-        const creatorObj = data.created_by?.[0];
-        const directorName = directorObj?.name || creatorObj?.name;
+        if (data) {
+          const isTv = data.number_of_seasons !== undefined || resolvedType === "tv";
+          resolvedType = isTv ? "tv" : "movie";
+          let runtimeStr = "";
+          if (isTv) {
+            if (data.number_of_seasons) {
+              runtimeStr = `${data.number_of_seasons} Season${data.number_of_seasons > 1 ? "s" : ""}`;
+              if (data.number_of_episodes) {
+                runtimeStr += ` • ${data.number_of_episodes} Ep`;
+              }
+            }
+          } else if (data.runtime) {
+            const hrs = Math.floor(data.runtime / 60);
+            const mins = data.runtime % 60;
+            runtimeStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+          }
 
-        const videos = data.videos?.results || [];
-        const trailer =
-          videos.find(
-            (v: { type: string; site: string }) =>
-              v.type === "Trailer" && v.site === "YouTube"
-          ) || videos[0];
+          const castList = (data.credits?.cast || [])
+            .slice(0, 5)
+            .map((c: { name: string }) => c.name);
 
-        const storedOverview =
-          detailMovie && "overview" in detailMovie ? detailMovie.overview : null;
-        setDetailExtra({
-          overview: data.overview || storedOverview,
-          tagline: data.tagline,
-          voteAverage: data.vote_average
-            ? Number(data.vote_average.toFixed(1))
-            : undefined,
-          voteCount: data.vote_count,
-          runtime: runtimeStr,
-          cast: castList,
-          director: directorName,
-          trailerKey: trailer?.key,
-          backdropPath: data.backdrop_path,
-        });
-      } catch (e) {
-        console.error("Detail fetch error:", e);
-      } finally {
+          const directorObj = (data.credits?.crew || []).find(
+            (c: { job: string }) => c.job === "Director"
+          );
+          const creatorObj = data.created_by?.[0];
+          const directorName = directorObj?.name || creatorObj?.name;
+
+          const videos = data.videos?.results || [];
+          const trailer =
+            videos.find(
+              (v: { type: string; site: string }) =>
+                v.type === "Trailer" && v.site === "YouTube"
+            ) || videos[0];
+
+          const storedOverview =
+            detailMovie && "overview" in detailMovie ? detailMovie.overview : null;
+          setDetailExtra({
+            overview: data.overview || storedOverview,
+            tagline: data.tagline,
+            voteAverage: data.vote_average
+              ? Number(data.vote_average.toFixed(1))
+              : undefined,
+            voteCount: data.vote_count,
+            runtime: runtimeStr,
+            cast: castList,
+            director: directorName,
+            trailerKey: trailer?.key,
+            backdropPath: data.backdrop_path,
+          });
+        } else {
+          setDetailExtra(null);
+        }
+
         setDetailExtraLoading(false);
+
+        const recs = await fetchRecommendations(resolvedType, tmdbId);
+        if (!cancelled) {
+          setDetailRecommendations(recs);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          console.error("Detail fetch error:", e);
+        }
+      } finally {
+        if (!cancelled) {
+          setDetailExtraLoading(false);
+          setDetailRecsLoading(false);
+        }
       }
     })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [detailMovie]);
 
   const handleSelectPriorityAndAdd = useCallback(
@@ -1657,6 +1697,56 @@ export default function App() {
       };
     }).filter((group) => group.items.length > 0);
   }, [displayMovies, selectedPriorityFilter]);
+
+  const soloPickPoolCounts = useMemo(() => {
+    let mustWatch = 0;
+    let movieCount = 0;
+    let tvCount = 0;
+    for (const item of displayMovies) {
+      if (normalizePriority(item.priority) === "must_watch") mustWatch += 1;
+      if (isItemTv(item)) tvCount += 1;
+      else movieCount += 1;
+    }
+    return {
+      all: displayMovies.length,
+      must_watch: mustWatch,
+      movie: movieCount,
+      tv: tvCount,
+    };
+  }, [displayMovies, isItemTv]);
+
+  const pickSoloTonight = useCallback(
+    (filterOverride?: SoloPickFilter) => {
+      if (displayMovies.length === 0) return;
+      const activeFilter = filterOverride ?? soloPickFilter;
+      let pool = displayMovies;
+      if (activeFilter === "must_watch") {
+        pool = displayMovies.filter((m) => normalizePriority(m.priority) === "must_watch");
+      } else if (activeFilter === "movie") {
+        pool = displayMovies.filter((m) => !isItemTv(m));
+      } else if (activeFilter === "tv") {
+        pool = displayMovies.filter((m) => isItemTv(m));
+      }
+      if (pool.length === 0) {
+        pool = displayMovies;
+        setSoloPickFilter("all");
+      }
+      const candidates =
+        pool.length > 1 && soloPickMovie
+          ? pool.filter((m) => m.id !== soloPickMovie.id)
+          : pool;
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      if (chosen) {
+        setSoloPickMovie(chosen);
+      }
+    },
+    [displayMovies, soloPickFilter, soloPickMovie, isItemTv]
+  );
+
+  const handleOpenSoloPick = useCallback(() => {
+    setSoloPickFilter("all");
+    pickSoloTonight("all");
+  }, [pickSoloTonight]);
   
   const watchedFriendOptions = useMemo(() => {
     const map = new Map<string, { key: string; name: string; firstName: string; photo: string; count: number }>();
@@ -1755,6 +1845,7 @@ export default function App() {
     Boolean(activeTvDrawerMovie) ||
     Boolean(detailMovie) ||
     Boolean(watchedModalMovie) ||
+    Boolean(soloPickMovie) ||
     genreModalOpen;
 
   const renderMovieCard = (item: WatchlistMovie) => {
@@ -2435,7 +2526,7 @@ export default function App() {
                       setIsBatchMode(true);
                     }
                   }}
-                  className={`flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-0 px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
+                  className={`${isBatchMode ? "flex" : "hidden sm:flex"} items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-0 px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
                     isBatchMode
                       ? "bg-[var(--brand)] text-[var(--brand-fg)] font-semibold shadow-[0_3px_10px_var(--brand-shadow)]"
                       : "bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
@@ -2451,6 +2542,20 @@ export default function App() {
                     </span>
                   )}
                 </button>
+
+                {tab === "towatch" && displayMovies.length > 0 && (
+                  <button
+                    id="pick-for-tonight-btn"
+                    type="button"
+                    onClick={handleOpenSoloPick}
+                    className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 bg-[var(--brand-soft)] text-[var(--brand-text)] hover:brightness-95"
+                    title="Pick something for tonight"
+                    aria-label="Pick for tonight"
+                  >
+                    <Shuffle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Pick</span>
+                  </button>
+                )}
               </div>
 
               {/* Classic Apple iOS Capsule Segmented Control */}
@@ -2902,7 +3007,7 @@ export default function App() {
               className="w-full max-w-xl md:max-w-2xl lg:max-w-3xl mx-auto apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[30px] max-h-[92dvh] h-[92dvh] sm:h-auto sm:max-h-[85dvh] flex flex-col overflow-hidden relative animate-in slide-in-from-bottom sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-250"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex-1 overflow-y-auto overscroll-contain relative">
+              <div ref={detailScrollRef} className="flex-1 overflow-y-auto overscroll-contain relative">
                 {detailExtra?.backdropPath ? (
                   <div className="relative h-44 sm:h-56 w-full overflow-hidden bg-[var(--surface2)] shrink-0">
                     <img
@@ -3243,6 +3348,91 @@ export default function App() {
                         </a>
                       </div>
                     )}
+
+                    {(detailRecsLoading || detailRecommendations.length > 0) && (
+                      <div className="pt-3 border-t border-[var(--border)]/60">
+                        <h4 className="text-xs font-semibold text-[var(--text-3)] mb-2.5">
+                          More Like This
+                        </h4>
+                        {detailRecsLoading ? (
+                          <div className="flex gap-2.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-5 sm:-mx-6 px-5 sm:px-6">
+                            {Array.from({ length: 5 }).map((_, idx) => (
+                              <div
+                                key={idx}
+                                className="w-24 sm:w-28 shrink-0 space-y-1.5 animate-pulse"
+                              >
+                                <div className="w-full aspect-[2/3] rounded-xl bg-[var(--surface2)]" />
+                                <div className="h-3 w-4/5 rounded bg-[var(--surface2)]" />
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div
+                            id="detail-more-like-this-row"
+                            className="flex gap-2.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-5 sm:-mx-6 px-5 sm:px-6 pb-1"
+                          >
+                            {detailRecommendations.map((rec) => {
+                              const recInWatched = watched.some((m) => m.tmdb_id === rec.tmdb_id);
+                              const recInWatchlist = !recInWatched && movies.some((m) => m.tmdb_id === rec.tmdb_id);
+                              return (
+                                <button
+                                  key={`${rec.media_type}_${rec.tmdb_id}`}
+                                  type="button"
+                                  onClick={() => setDetailMovie(rec)}
+                                  className="w-24 sm:w-28 shrink-0 text-left group cursor-pointer active:scale-[0.97] transition-transform"
+                                >
+                                  <div className="relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-[var(--surface2)] shadow-[var(--shadow-xs)]">
+                                    <img
+                                      src={getPosterUrl(rec.poster_path) || detailFallback}
+                                      alt={rec.title}
+                                      loading="lazy"
+                                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                                      referrerPolicy="no-referrer"
+                                      onError={(e) => {
+                                        const target = e.currentTarget;
+                                        if (!target.dataset.failed) {
+                                          target.dataset.failed = "true";
+                                          target.src = detailFallback;
+                                        }
+                                      }}
+                                    />
+                                    {(recInWatched || recInWatchlist) && (
+                                      <span
+                                        className={`absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center shadow-sm backdrop-blur-sm ${
+                                          recInWatched
+                                            ? "bg-emerald-600/90 text-white"
+                                            : "bg-[var(--brand)]/95 text-[var(--brand-fg)]"
+                                        }`}
+                                        title={recInWatched ? "Watched" : "In To Watch"}
+                                      >
+                                        {recInWatched ? (
+                                          <Check className="w-3 h-3 stroke-[2.75]" />
+                                        ) : (
+                                          <Bookmark className="w-2.5 h-2.5 fill-current" />
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-1.5 text-[11.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
+                                    {rec.title}
+                                  </p>
+                                  <p className="mt-0.5 text-[10.5px] text-[var(--text-3)] tabular-nums flex items-center gap-1">
+                                    {rec.release_year && <span>{rec.release_year}</span>}
+                                    {rec.release_year && rec.rating ? <span>·</span> : null}
+                                    {rec.rating ? (
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <Star className="w-2.5 h-2.5 text-[var(--brand)] fill-[var(--brand)]" />
+                                        {rec.rating}
+                                      </span>
+                                    ) : null}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -3329,6 +3519,22 @@ export default function App() {
         onRatingUpdated={handleRatingUpdated}
       />
 
+      {/* Solo Pick for Tonight Sheet */}
+      <SoloPickModal
+        pickedMovie={soloPickMovie}
+        onClose={() => setSoloPickMovie(null)}
+        onOpenDetail={(movie) => setDetailMovie(movie)}
+        onPickAnother={(filter) => pickSoloTonight(filter)}
+        onMarkWatched={(movie) => handleOpenWatchedModal(movie, 5)}
+        onTrackEpisodes={(movie) => setActiveTvDrawerMovie({ ...movie, media_type: "tv" })}
+        activeFilter={soloPickFilter}
+        onChangeFilter={(filter) => setSoloPickFilter(filter)}
+        poolCounts={soloPickPoolCounts}
+        isTv={soloPickMovie ? isItemTv(soloPickMovie) : false}
+        isAnime={soloPickMovie ? isItemAnime(soloPickMovie) : false}
+        hasExternalFilter={Boolean(selectedGenre || selectedPlatform || selectedPriorityFilter !== "all")}
+      />
+
       {/* Top Filter & Sorting Drawer */}
       <FilterDrawer
         isOpen={showFilters}
@@ -3364,6 +3570,16 @@ export default function App() {
             (tab === "towatch" && selectedPriorityFilter !== "all") ||
             (tab === "watched" && watchedCategory !== "all")
         )}
+        isBatchMode={isBatchMode}
+        selectedCount={selectedMovieIds.length}
+        onToggleBatchMode={() => {
+          if (isBatchMode) {
+            setIsBatchMode(false);
+            setSelectedMovieIds([]);
+          } else {
+            setIsBatchMode(true);
+          }
+        }}
       />
 
       {/* Floating Action Button (FAB) */}

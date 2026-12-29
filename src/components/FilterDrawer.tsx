@@ -9,6 +9,7 @@ import {
   Calendar,
   CalendarRange,
   CalendarDays,
+  CheckSquare,
 } from "lucide-react";
 import {
   type PriorityLevel,
@@ -56,6 +57,9 @@ interface FilterDrawerProps {
   onSelectGenre: (genre: string | null) => void;
   onResetFilters: () => void;
   hasActiveFilters: boolean;
+  isBatchMode?: boolean;
+  selectedCount?: number;
+  onToggleBatchMode?: () => void;
 }
 
 export function FilterDrawer({
@@ -82,6 +86,9 @@ export function FilterDrawer({
   onSelectGenre,
   onResetFilters,
   hasActiveFilters,
+  isBatchMode = false,
+  selectedCount = 0,
+  onToggleBatchMode,
 }: FilterDrawerProps) {
   const [isPriorityOpen, setIsPriorityOpen] = useState(true);
   const [isCategoryOpen, setIsCategoryOpen] = useState(true);
@@ -609,6 +616,42 @@ export function FilterDrawer({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Mobile-only Batch Manage Action */}
+          {(tab === "towatch" || tab === "watched") && onToggleBatchMode && (
+            <div
+              id="drawer-batch-manage-group"
+              className="sm:hidden pt-3 border-t border-[var(--border)]/60"
+            >
+              <button
+                type="button"
+                id="drawer-batch-mode-btn"
+                onClick={() => {
+                  onToggleBatchMode();
+                  onClose();
+                }}
+                className={`w-full flex items-center justify-between gap-3 min-h-[46px] px-4 rounded-2xl text-xs font-semibold transition-all cursor-pointer active:scale-[0.98] ${
+                  isBatchMode
+                    ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_3px_10px_var(--brand-shadow)]"
+                    : "bg-[var(--surface2)] text-[var(--text)]"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <CheckSquare className="w-4 h-4 shrink-0" />
+                  <span>{isBatchMode ? "Exit batch select" : "Batch manage items"}</span>
+                </span>
+                {selectedCount > 0 ? (
+                  <span className="text-[11px] bg-black/15 px-2 py-0.5 rounded-full font-semibold tabular-nums">
+                    {selectedCount} selected
+                  </span>
+                ) : (
+                  <span className={`text-[11px] font-medium ${isBatchMode ? "opacity-80" : "text-[var(--text-3)]"}`}>
+                    {isBatchMode ? "Active" : "Select"}
+                  </span>
+                )}
+              </button>
             </div>
           )}
         </div>

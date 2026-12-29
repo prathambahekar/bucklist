@@ -129,6 +129,7 @@ const searchCache = new SimpleLRU<string, SearchResult[]>(80, 10);
 const categoryCache = new SimpleLRU<string, SearchResult[]>(30, 15);
 const tvDetailsCache = new SimpleLRU<number, any>(100, 20);
 const seasonEpisodesCache = new SimpleLRU<string, any>(150, 20);
+const recommendationsCache = new SimpleLRU<string, SearchResult[]>(80, 20);
 let cachedGenreMap: Map<number, string> | null = null;
 
 // ==========================================
@@ -186,6 +187,7 @@ export function clearApiCaches(): void {
   categoryCache.clear();
   tvDetailsCache.clear();
   seasonEpisodesCache.clear();
+  recommendationsCache.clear();
   cachedGenreMap = null;
 }
 
@@ -662,6 +664,90 @@ export async function fetchTmdbTitleDetails(type: "tv" | "movie", tmdbId: number
     );
   } catch {
     return null;
+  }
+}
+
+export async function fetchRecommendations(
+  type: "tv" | "movie",
+  tmdbId: number
+): Promise<SearchResult[]> {
+  const cacheKey = `${type}_${tmdbId}`;
+  const cached = recommendationsCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  type RawRec = {
+    id: number;
+    media_type?: string;
+    title?: string;
+    name?: string;
+    poster_path?: string | null;
+    release_date?: string | null;
+    first_air_date?: string | null;
+    overview?: string | null;
+    genre_ids?: number[];
+    vote_average?: number;
+  };
+
+  try {
+    const recData = await fetchTmdbJson<{ results?: RawRec[] }>(
+      `${type}/${tmdbId}/recommendations`,
+      { language: "en-US", page: 1 },
+      1
+    ).catch(() => ({ results: [] as RawRec[] }));
+
+    let combined: RawRec[] = Array.isArray(recData.results) ? [...recData.results] : [];
+
+    // Fall back to /similar when recommendations are sparse (common for anime & newer titles)
+    if (combined.length < 6) {
+      const simData = await fetchTmdbJson<{ results?: RawRec[] }>(
+        `${type}/${tmdbId}/similar`,
+        { language: "en-US", page: 1 },
+        1
+      ).catch(() => ({ results: [] as RawRec[] }));
+      if (Array.isArray(simData.results)) {
+        combined = [...combined, ...simData.results];
+      }
+    }
+
+    const seen = new Set<number>([tmdbId]);
+    const filtered = combined.filter((item) => {
+      if (!item || typeof item.id !== "number" || seen.has(item.id)) return false;
+      if (item.media_type && item.media_type !== "movie" && item.media_type !== "tv") return false;
+      if (!item.poster_path) return false;
+      seen.add(item.id);
+      return true;
+    }).slice(0, 12);
+
+    const genreMap = await getGenresMap();
+    const mapped: SearchResult[] = filtered.map((m) => {
+      const resolvedType: "tv" | "movie" =
+        m.media_type === "tv" || m.media_type === "movie" ? m.media_type : type;
+      const isTv = resolvedType === "tv";
+      const releaseDate = isTv ? m.first_air_date : m.release_date;
+      return {
+        tmdb_id: m.id,
+        title: (isTv ? m.name : m.title) || "Untitled",
+        poster_path: m.poster_path || null,
+        release_year: releaseDate ? releaseDate.substring(0, 4) : null,
+        media_type: resolvedType,
+        overview: m.overview || null,
+        genres: (m.genre_ids || [])
+          .map((id) => genreMap.get(id))
+          .filter((g): g is string => Boolean(g)),
+        platforms: [],
+        rating:
+          typeof m.vote_average === "number" && m.vote_average > 0
+            ? Number(m.vote_average.toFixed(1))
+            : null,
+      };
+    });
+
+    recommendationsCache.set(cacheKey, mapped);
+    return mapped;
+  } catch {
+    return [];
   }
 }
 

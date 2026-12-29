@@ -22,9 +22,11 @@ import {
   Clapperboard,
   MessageSquare,
   Star,
+  Pencil,
 } from "lucide-react";
 import { getPosterUrl } from "../lib/api";
 import { BlendModals } from "./BlendModals";
+import { getBlendNicknames, setBlendNickname } from "../lib/blendNicknames";
 import {
   createOrAcceptBlendInvite,
   acceptBlendInvite,
@@ -173,6 +175,9 @@ export function BlendView({
   const [noteModalPick, setNoteModalPick] = useState<BlendPick | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [moreActionPick, setMoreActionPick] = useState<BlendPick | null>(null);
+  const [nicknames, setNicknames] = useState<Record<string, string>>({});
+  const [showRenameModal, setShowRenameModal] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
 
   // Feedback toast
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -222,9 +227,11 @@ export function BlendView({
       setActiveBlendId(null);
       setSnapshots({});
       setPicks([]);
+      setNicknames({});
       return;
     }
 
+    setNicknames(getBlendNicknames(user.uid));
     setLoadingBlends(true);
     const unsub = subscribeToMyBlends(
       user,
@@ -354,10 +361,40 @@ export function BlendView({
     syncMySnapshotToBlend(user.uid, activeBlend.id, allLocalItems).catch(() => {});
   }, [activeBlend?.id, user?.uid, allLocalItems]);
 
-  const partner = useMemo(
+  const rawPartner = useMemo(
     () => (activeBlend && myUid ? getBlendPartnerInfo(activeBlend, myUid) : null),
     [activeBlend, myUid]
   );
+
+  const partner = useMemo(() => {
+    if (!rawPartner || !activeBlend) return null;
+    const customName = nicknames[activeBlend.id];
+    return customName ? { ...rawPartner, name: customName } : rawPartner;
+  }, [rawPartner, activeBlend, nicknames]);
+
+  const handleOpenRenameModal = () => {
+    if (!activeBlend || !rawPartner) return;
+    setRenameDraft(nicknames[activeBlend.id] || "");
+    setShowRenameModal(true);
+  };
+
+  const handleSaveRename = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeBlend || !myUid) return;
+    const updated = setBlendNickname(myUid, activeBlend.id, renameDraft);
+    setNicknames(updated);
+    setShowRenameModal(false);
+    showToast(renameDraft.trim() ? "Nickname saved." : "Reset to default name.");
+  };
+
+  const handleResetRename = () => {
+    if (!activeBlend || !myUid) return;
+    const updated = setBlendNickname(myUid, activeBlend.id, "");
+    setNicknames(updated);
+    setRenameDraft("");
+    setShowRenameModal(false);
+    showToast("Reset to default name.");
+  };
 
   // Exclude legacy game items from cinema blend snapshots
   const isCinemaItem = (mediaType?: string) => mediaType !== "game";
@@ -1066,7 +1103,7 @@ export function BlendView({
           <div className="apple-inset-group rounded-[24px] p-1.5 sm:p-2 space-y-1 overflow-hidden">
             {acceptedBlends.map((b) => {
               const p = getBlendPartnerInfo(b, myUid);
-              const partnerLabel = formatDisplayName(p.name);
+              const partnerLabel = formatDisplayName(nicknames[b.id] || p.name);
               return (
                 <button
                   key={b.id}
@@ -1177,6 +1214,20 @@ export function BlendView({
                     >
                       <Link2 className="w-4 h-4 text-[var(--text-3)] shrink-0" />
                       <span>Copy blend link</span>
+                    </button>
+
+                    <button
+                      id="blend-rename-menu-item"
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        handleOpenRenameModal();
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-[12px] flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer text-left"
+                    >
+                      <Pencil className="w-4 h-4 text-[var(--text-3)] shrink-0" />
+                      <span>Rename friend</span>
                     </button>
 
                     <button
@@ -1632,6 +1683,14 @@ export function BlendView({
         onOpenNoteModal={openNoteModal}
         onTogglePickWatched={handleTogglePickWatched}
         onRemovePick={handleRemovePick}
+        showRenameModal={showRenameModal}
+        onCloseRename={() => setShowRenameModal(false)}
+        renameDraft={renameDraft}
+        onRenameDraftChange={setRenameDraft}
+        originalPartnerName={rawPartner ? formatDisplayName(rawPartner.name) : "Friend"}
+        hasCustomNickname={Boolean(activeBlend && nicknames[activeBlend.id])}
+        onSaveRename={handleSaveRename}
+        onResetRename={handleResetRename}
         myUid={myUid}
         busyAction={busyAction}
         posterFallback={posterFallback}

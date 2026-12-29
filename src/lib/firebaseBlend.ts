@@ -152,6 +152,16 @@ export function buildSnapshotPayload(
   };
 }
 
+export function toFirstName(rawName: string): string {
+  const clean = (rawName || "").trim();
+  if (!clean) return "Friend";
+  const first = clean.split(/\s+/)[0] || clean;
+  if (first === first.toLowerCase()) {
+    return first.charAt(0).toUpperCase() + first.slice(1);
+  }
+  return first;
+}
+
 export function getBlendPartnerInfo(blend: BlendRecord, myUid: string): {
   name: string;
   email: string;
@@ -160,14 +170,14 @@ export function getBlendPartnerInfo(blend: BlendRecord, myUid: string): {
 } {
   if (blend.createdBy === myUid) {
     return {
-      name: blend.recipientName || blend.recipientEmail.split("@")[0] || "Friend",
+      name: toFirstName(blend.recipientName || blend.recipientEmail.split("@")[0] || "Friend"),
       email: blend.recipientEmail,
       photo: blend.recipientPhoto || "",
       uid: blend.recipientUid || "",
     };
   }
   return {
-    name: blend.senderName || blend.senderEmail.split("@")[0] || "Friend",
+    name: toFirstName(blend.senderName || blend.senderEmail.split("@")[0] || "Friend"),
     email: blend.senderEmail,
     photo: blend.senderPhoto || "",
     uid: blend.createdBy,
@@ -276,7 +286,7 @@ export async function createOrAcceptBlendInvite(
       memberUids: [user.uid],
       createdBy: user.uid,
       senderEmail: myEmail,
-      senderName: clampString(user.displayName || myEmail.split("@")[0] || "Friend", 120),
+      senderName: clampString(toFirstName(user.displayName || myEmail.split("@")[0] || "Friend"), 120),
       senderPhoto: clampString(user.photoURL || "", 2048),
       recipientEmail: friendEmail,
       recipientUid: "",
@@ -312,7 +322,7 @@ export async function acceptBlendInvite(
         status: "accepted",
         memberUids,
         recipientUid: user.uid,
-        recipientName: clampString(user.displayName || myEmail.split("@")[0] || "Friend", 120),
+        recipientName: clampString(toFirstName(user.displayName || myEmail.split("@")[0] || "Friend"), 120),
         recipientPhoto: clampString(user.photoURL || "", 2048),
         updatedAt: serverTimestamp(),
       },
@@ -369,7 +379,7 @@ export async function addBlendPick(
       genres: sanitizeStringList(item.genres, 20),
       platforms: sanitizeStringList(item.platforms, 25),
       addedByUid: user.uid,
-      addedByName: clampString(user.displayName || user.email?.split("@")[0] || "Friend", 120),
+      addedByName: clampString(toFirstName(user.displayName || user.email?.split("@")[0] || "Friend"), 120),
       watched: false,
       watchedDate: null,
       note: clampNullableString(note, 240),

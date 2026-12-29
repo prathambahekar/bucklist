@@ -122,6 +122,7 @@ import {
   subscribeToBlendPicks,
   getBlendPartnerInfo,
 } from "./lib/firebaseBlend";
+import { getBlendNicknames, BLEND_NICKNAMES_EVENT } from "./lib/blendNicknames";
 
 function getLocalTodayString(): string {
   const d = new Date();
@@ -599,33 +600,45 @@ export default function App() {
       setPendingBlendInviteCount(0);
       return;
     }
+    let latestList: Parameters<Parameters<typeof subscribeToMyBlends>[1]>[0] = [];
+    const applyPartners = (list: typeof latestList) => {
+      const nicknames = getBlendNicknames(user.uid);
+      const myEmail = (user.email || "").trim().toLowerCase();
+      const incomingCount = list.filter(
+        (b) =>
+          b.status === "pending" &&
+          (b.recipientEmail || "").trim().toLowerCase() === myEmail
+      ).length;
+      setPendingBlendInviteCount(incomingCount);
+
+      const partners = list
+        .filter((b) => b.status === "accepted")
+        .map((b) => {
+          const p = getBlendPartnerInfo(b, user.uid);
+          const rawName = (nicknames[b.id] || p.name || "").trim();
+          const niceName =
+            rawName && !rawName.includes(" ") && rawName === rawName.toLowerCase()
+              ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
+              : rawName || "Friend";
+          return { id: b.id, name: niceName, photo: p.photo || "" };
+        });
+      setBlendPartners(partners);
+    };
+
     const unsub = subscribeToMyBlends(
       user,
       (list) => {
-        const myEmail = (user.email || "").trim().toLowerCase();
-        const incomingCount = list.filter(
-          (b) =>
-            b.status === "pending" &&
-            (b.recipientEmail || "").trim().toLowerCase() === myEmail
-        ).length;
-        setPendingBlendInviteCount(incomingCount);
-
-        const partners = list
-          .filter((b) => b.status === "accepted")
-          .map((b) => {
-            const p = getBlendPartnerInfo(b, user.uid);
-            const rawName = (p.name || "").trim();
-            const niceName =
-              rawName && !rawName.includes(" ") && rawName === rawName.toLowerCase()
-                ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
-                : rawName || "Friend";
-            return { id: b.id, name: niceName, photo: p.photo || "" };
-          });
-        setBlendPartners(partners);
+        latestList = list;
+        applyPartners(list);
       },
       () => {}
     );
-    return unsub;
+    const onNicknamesChanged = () => applyPartners(latestList);
+    window.addEventListener(BLEND_NICKNAMES_EVENT, onNicknamesChanged);
+    return () => {
+      unsub();
+      window.removeEventListener(BLEND_NICKNAMES_EVENT, onNicknamesChanged);
+    };
   }, [user?.uid, user?.email]);
 
   // Auto-move any Together pick marked watched by partner into my Watched tab (unrated -> red mark)

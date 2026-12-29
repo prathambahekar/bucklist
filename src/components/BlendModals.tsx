@@ -48,6 +48,15 @@ interface BlendModalsProps {
   onTogglePickWatched: (pick: BlendPick) => void;
   onRemovePick: (pick: BlendPick) => void;
 
+  showRenameModal: boolean;
+  onCloseRename: () => void;
+  renameDraft: string;
+  onRenameDraftChange: (value: string) => void;
+  originalPartnerName: string;
+  hasCustomNickname: boolean;
+  onSaveRename: (e: React.FormEvent) => void;
+  onResetRename: () => void;
+
   myUid: string;
   busyAction: string | null;
   posterFallback: string;
@@ -85,6 +94,14 @@ export function BlendModals({
   onOpenNoteModal,
   onTogglePickWatched,
   onRemovePick,
+  showRenameModal,
+  onCloseRename,
+  renameDraft,
+  onRenameDraftChange,
+  originalPartnerName,
+  hasCustomNickname,
+  onSaveRename,
+  onResetRename,
   myUid,
   busyAction,
   posterFallback,
@@ -486,6 +503,84 @@ export function BlendModals({
                 </span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rename Blend Partner Modal (Apple Sheet) */}
+      {showRenameModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 dark:bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
+          onClick={onCloseRename}
+        >
+          <div
+            className="apple-sheet border-t sm:border border-[var(--border)] rounded-t-[30px] sm:rounded-[28px] max-w-sm w-full p-5 sm:p-6 space-y-4 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full mx-auto -mt-1 bg-[var(--surface3)] sm:hidden" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-[18px] font-bold tracking-[-0.025em] text-[var(--text)]">
+                  Rename friend
+                </h3>
+                <p className="text-[13px] text-[var(--text-3)] mt-0.5 leading-snug">
+                  Only changes how their name appears for you on this device.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseRename}
+                className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--surface2)] text-[var(--text-2)] cursor-pointer shrink-0"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={onSaveRename} className="space-y-3.5">
+              <div className="space-y-1">
+                <label htmlFor="blend-rename-input" className="sr-only">
+                  Nickname
+                </label>
+                <input
+                  id="blend-rename-input"
+                  type="text"
+                  maxLength={40}
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => onRenameDraftChange(e.target.value)}
+                  placeholder={originalPartnerName || "Enter a nickname"}
+                  className="w-full min-h-[46px] px-4 rounded-[14px] bg-[var(--surface2)] text-[15px] text-[var(--text)] placeholder:text-[var(--text-3)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition-all"
+                />
+                <div className="flex justify-end px-1">
+                  <span className="text-[11px] tabular-nums text-[var(--text-3)]">
+                    {renameDraft.length}/40
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {hasCustomNickname && (
+                  <button
+                    id="blend-rename-reset-btn"
+                    type="button"
+                    onClick={onResetRename}
+                    className="min-h-[44px] px-4 rounded-full bg-[var(--surface2)] text-[var(--text-2)] hover:text-[var(--text)] font-semibold text-[14px] cursor-pointer active:scale-[0.98] transition-all"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  id="blend-rename-save-btn"
+                  type="submit"
+                  className="flex-1 min-h-[44px] px-4 rounded-full text-[15px] font-semibold cursor-pointer active:scale-[0.98] transition-all"
+                  style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
+                >
+                  Save Name
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -15,6 +15,7 @@ import {
   Loader2,
   ChevronRight,
   LogOut,
+  Activity,
 } from "lucide-react";
 import {
   downloadBackupToStorage,
@@ -22,6 +23,7 @@ import {
   applyImportedBackup,
   resetAllLocalData,
 } from "../lib/storage";
+import { checkApiConnection, type ApiCheckReport } from "../lib/api";
 import type { AppTheme } from "../lib/theme";
 import type { User } from "../lib/firebase";
 import type { SyncStatus } from "../lib/firebaseSync";
@@ -84,6 +86,8 @@ export function SettingsView({
   const [isProcessing, setIsProcessing] = useState(false);
   const [cloudBusy, setCloudBusy] = useState<"signin" | "signout" | "pull" | "push" | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [apiChecking, setApiChecking] = useState(false);
+  const [apiReport, setApiReport] = useState<ApiCheckReport | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -225,6 +229,37 @@ export function SettingsView({
     onDataUpdated();
     setShowResetConfirmModal(false);
     showToast("Local data cleared.");
+  };
+
+  const handleCheckApi = async () => {
+    if (apiChecking) return;
+    setApiChecking(true);
+    try {
+      const report = await checkApiConnection();
+      setApiReport(report);
+    } catch (err) {
+      setApiReport({
+        overall: "error",
+        summary: "Could not complete the connection check.",
+        checkedAt: new Date().toLocaleTimeString("en-US", {
+          hour: "numeric",
+          minute: "2-digit",
+          second: "2-digit",
+        }),
+        online: typeof navigator === "undefined" ? true : navigator.onLine,
+        items: [
+          {
+            id: "tmdb-direct",
+            label: "API Check",
+            ok: false,
+            latencyMs: 0,
+            error: err instanceof Error ? err.message : "Unexpected error occurred.",
+          },
+        ],
+      });
+    } finally {
+      setApiChecking(false);
+    }
   };
 
   const renderThemeMiniature = (id: AppTheme) => {
@@ -785,6 +820,120 @@ export function SettingsView({
                 </div>
               </div>
             )}
+          </section>
+
+          {/* CONNECTION / API STATUS GROUP */}
+          <section aria-labelledby="settings-api-heading" className="space-y-2">
+            <h3
+              id="settings-api-heading"
+              className="text-[13px] font-medium text-[var(--text-3)] px-4"
+            >
+              Connection
+            </h3>
+
+            <div className="apple-inset-group rounded-[22px] overflow-hidden">
+              <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <span
+                    className={`w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0 ${
+                      !apiReport
+                        ? "bg-[#5856d6]/14 text-[#5856d6] dark:bg-[#5e5ce6]/20 dark:text-[#7d7aff]"
+                        : apiReport.overall === "ok"
+                        ? "bg-[#34c759]/14 text-[#248a3d] dark:bg-[#30d158]/20 dark:text-[#30d158]"
+                        : apiReport.overall === "partial"
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                        : "bg-[#ff3b30]/12 text-[#d70015] dark:bg-[#ff453a]/18 dark:text-[#ff453a]"
+                    }`}
+                  >
+                    {apiChecking ? (
+                      <Loader2 className="w-[16px] h-[16px] animate-spin" />
+                    ) : apiReport?.overall === "ok" ? (
+                      <CheckCircle2 className="w-[16px] h-[16px]" />
+                    ) : apiReport?.overall === "partial" ? (
+                      <AlertTriangle className="w-[16px] h-[16px]" />
+                    ) : apiReport?.overall === "error" ? (
+                      <AlertCircle className="w-[16px] h-[16px]" />
+                    ) : (
+                      <Activity className="w-[16px] h-[16px]" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block text-[15px] font-medium text-[var(--text)] leading-tight">
+                      API Status
+                    </span>
+                    <span
+                      className={`block text-[12px] mt-0.5 leading-snug ${
+                        !apiReport
+                          ? "text-[var(--text-3)]"
+                          : apiReport.overall === "ok"
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : apiReport.overall === "partial"
+                          ? "text-amber-700 dark:text-amber-400"
+                          : "text-rose-600 dark:text-rose-400"
+                      }`}
+                    >
+                      {apiChecking
+                        ? "Testing TMDB and proxy…"
+                        : apiReport
+                        ? apiReport.summary
+                        : "Check if TMDB data and posters are loading"}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  id="settings-check-api-btn"
+                  type="button"
+                  disabled={apiChecking}
+                  onClick={handleCheckApi}
+                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full bg-[var(--surface2)] hover:bg-[var(--surface3)] text-[var(--text)] text-[13px] font-semibold transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${apiChecking ? "animate-spin" : ""}`} />
+                  <span>{apiChecking ? "Checking…" : apiReport ? "Re-check" : "Check"}</span>
+                </button>
+              </div>
+
+              {apiReport && (
+                <>
+                  <div className="h-[0.5px] bg-[var(--hairline)] mx-4 sm:mx-5" />
+                  <div className="divide-y divide-[var(--hairline)]">
+                    {apiReport.items.map((item) => (
+                      <div key={item.id} className="px-4 sm:px-5 py-3 flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          {item.ok ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-medium text-[var(--text)] leading-tight">
+                              {item.label}
+                            </p>
+                            {item.error && (
+                              <p className="text-[12px] text-rose-600 dark:text-rose-400 mt-1 leading-snug break-words">
+                                {item.error}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-[12px] tabular-nums text-[var(--text-3)] shrink-0 mt-0.5">
+                          {item.ok
+                            ? `${item.latencyMs} ms`
+                            : item.statusCode
+                            ? `HTTP ${item.statusCode}`
+                            : "Failed"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="h-[0.5px] bg-[var(--hairline)] mx-4 sm:mx-5" />
+                  <div className="px-4 sm:px-5 py-2.5 flex items-center justify-between text-[11px] text-[var(--text-3)] tabular-nums">
+                    <span>Network: {apiReport.online ? "Online" : "Offline"}</span>
+                    <span>Checked {apiReport.checkedAt}</span>
+                  </div>
+                </>
+              )}
+            </div>
           </section>
 
           {/* DESTRUCTIVE GROUP (Separated iOS Settings pattern) */}

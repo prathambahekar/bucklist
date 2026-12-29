@@ -697,3 +697,299 @@ export async function fetchTvSeasonEpisodes(tmdbId: number, seasonNumber: number
     return { episodes: [] };
   }
 }
+
+export interface ApiCheckItem {
+  id: "proxy" | "tmdb-proxy" | "tmdb-direct" | "images";
+  label: string;
+  ok: boolean;
+  statusCode?: number;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface ApiCheckReport {
+  overall: "ok" | "partial" | "error";
+  summary: string;
+  checkedAt: string;
+  online: boolean;
+  items: ApiCheckItem[];
+}
+
+function formatCheckError(err: unknown, timeoutMs = FETCH_TIMEOUT_MS): string {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return "Device appears to be offline.";
+  }
+  if (err instanceof Error) {
+    if (err.name === "AbortError") {
+      return `Timed out after ${Math.round(timeoutMs / 1000)}s (may be blocked by ISP or slow network).`;
+    }
+    if (err.name === "TypeError" && /fetch|network/i.test(err.message)) {
+      return "Network error — request blocked or unreachable (possible ISP/DNS block or CORS issue).";
+    }
+    return err.message || err.name;
+  }
+  return "Unknown network error.";
+}
+
+async function readErrorMessageFromResponse(res: Response): Promise<string> {
+  try {
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      const data = (await res.json()) as { status_message?: string; error?: string; message?: string };
+      const msg = data.status_message || data.error || data.message;
+      if (msg) return `HTTP ${res.status}: ${msg}`;
+    } else if (contentType.includes("text/html")) {
+      return `HTTP ${res.status}: Received HTML instead of JSON (server route missing).`;
+    }
+  } catch {
+    // ignore parse failures
+  }
+  return `HTTP ${res.status}${res.statusText ? `: ${res.statusText}` : ""}`;
+}
+
+export async function checkApiConnection(): Promise<ApiCheckReport> {
+  const isNative = Capacitor.isNativePlatform();
+  const online = typeof navigator === "undefined" ? true : navigator.onLine;
+  const tmdbKey = getTmdbApiKey();
+  const items: ApiCheckItem[] = [];
+
+  const testProxyHealth = async (): Promise<ApiCheckItem> => {
+    const start = performance.now();
+    try {
+      const res = await fetchWithTimeout("/api/health", 5000);
+      const latencyMs = Math.round(performance.now() - start);
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok) {
+        return {
+          id: "proxy",
+          label: "Server Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: await readErrorMessageFromResponse(res),
+        };
+      }
+      if (!contentType.includes("application/json")) {
+        return {
+          id: "proxy",
+          label: "Server Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: "Proxy backend not detected (static hosting mode).",
+        };
+      }
+      const data = (await res.json()) as { ok?: boolean };
+      if (!data.ok) {
+        return {
+          id: "proxy",
+          label: "Server Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: "Server returned unexpected health response.",
+        };
+      }
+      return { id: "proxy", label: "Server Proxy", ok: true, statusCode: res.status, latencyMs };
+    } catch (err) {
+      return {
+        id: "proxy",
+        label: "Server Proxy",
+        ok: false,
+        latencyMs: Math.round(performance.now() - start),
+        error: formatCheckError(err, 5000),
+      };
+    }
+  };
+
+  const testTmdbViaProxy = async (): Promise<ApiCheckItem> => {
+    const start = performance.now();
+    try {
+      const url = `/api/tmdb/trending/all/week?api_key=${encodeURIComponent(tmdbKey)}&language=en-US&page=1`;
+      const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
+      const latencyMs = Math.round(performance.now() - start);
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok) {
+        return {
+          id: "tmdb-proxy",
+          label: "TMDB via Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: await readErrorMessageFromResponse(res),
+        };
+      }
+      if (!contentType.includes("application/json")) {
+        return {
+          id: "tmdb-proxy",
+          label: "TMDB via Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: "Received HTML instead of JSON — server proxy route unavailable.",
+        };
+      }
+      const data = (await res.json()) as { results?: unknown[]; status_message?: string };
+      if (!Array.isArray(data.results)) {
+        return {
+          id: "tmdb-proxy",
+          label: "TMDB via Proxy",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: data.status_message || "TMDB returned unexpected data format.",
+        };
+      }
+      return { id: "tmdb-proxy", label: "TMDB via Proxy", ok: true, statusCode: res.status, latencyMs };
+    } catch (err) {
+      return {
+        id: "tmdb-proxy",
+        label: "TMDB via Proxy",
+        ok: false,
+        latencyMs: Math.round(performance.now() - start),
+        error: formatCheckError(err),
+      };
+    }
+  };
+
+  const testTmdbDirect = async (): Promise<ApiCheckItem> => {
+    const start = performance.now();
+    try {
+      const url = `https://api.themoviedb.org/3/trending/all/week?api_key=${encodeURIComponent(tmdbKey)}&language=en-US&page=1`;
+      const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
+      const latencyMs = Math.round(performance.now() - start);
+      if (!res.ok) {
+        return {
+          id: "tmdb-direct",
+          label: "TMDB Direct",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: await readErrorMessageFromResponse(res),
+        };
+      }
+      const data = (await res.json()) as { results?: unknown[]; status_message?: string };
+      if (!Array.isArray(data.results)) {
+        return {
+          id: "tmdb-direct",
+          label: "TMDB Direct",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: data.status_message || "TMDB returned unexpected data format.",
+        };
+      }
+      return { id: "tmdb-direct", label: "TMDB Direct", ok: true, statusCode: res.status, latencyMs };
+    } catch (err) {
+      return {
+        id: "tmdb-direct",
+        label: "TMDB Direct",
+        ok: false,
+        latencyMs: Math.round(performance.now() - start),
+        error: formatCheckError(err),
+      };
+    }
+  };
+
+  const testPosterImage = async (useProxy: boolean): Promise<ApiCheckItem> => {
+    const start = performance.now();
+    const imgUrl = useProxy
+      ? "/api/tmdb-img/w342/wwemzKWzjKYJFfCeiB57q3r4Bcm.png"
+      : "https://image.tmdb.org/t/p/w342/wwemzKWzjKYJFfCeiB57q3r4Bcm.png";
+    try {
+      const res = await fetchWithTimeout(imgUrl, FETCH_TIMEOUT_MS);
+      const latencyMs = Math.round(performance.now() - start);
+      if (!res.ok) {
+        return {
+          id: "images",
+          label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: `HTTP ${res.status}${res.statusText ? `: ${res.statusText}` : ""}`,
+        };
+      }
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.startsWith("image/")) {
+        return {
+          id: "images",
+          label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+          ok: false,
+          statusCode: res.status,
+          latencyMs,
+          error: `Expected image but received ${contentType || "unknown content"}.`,
+        };
+      }
+      return {
+        id: "images",
+        label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+        ok: true,
+        statusCode: res.status,
+        latencyMs,
+      };
+    } catch (err) {
+      return {
+        id: "images",
+        label: useProxy ? "Poster Images (Proxy)" : "Poster Images (Direct)",
+        ok: false,
+        latencyMs: Math.round(performance.now() - start),
+        error: formatCheckError(err),
+      };
+    }
+  };
+
+  if (isNative) {
+    const [directRes, imgRes] = await Promise.all([testTmdbDirect(), testPosterImage(false)]);
+    items.push(directRes, imgRes);
+  } else {
+    const [proxyRes, tmdbProxyRes, tmdbDirectRes] = await Promise.all([
+      testProxyHealth(),
+      testTmdbViaProxy(),
+      testTmdbDirect(),
+    ]);
+    const imgRes = await testPosterImage(proxyRes.ok);
+    items.push(proxyRes, tmdbProxyRes, tmdbDirectRes, imgRes);
+  }
+
+  const tmdbProxyOk = items.find((i) => i.id === "tmdb-proxy")?.ok ?? false;
+  const tmdbDirectOk = items.find((i) => i.id === "tmdb-direct")?.ok ?? false;
+  const imagesOk = items.find((i) => i.id === "images")?.ok ?? false;
+
+  let overall: "ok" | "partial" | "error";
+  let summary: string;
+
+  if (!online) {
+    overall = "error";
+    summary = "Your device is offline. Reconnect to the internet and try again.";
+  } else if ((tmdbProxyOk || tmdbDirectOk) && imagesOk) {
+    if (!isNative && !tmdbDirectOk && tmdbProxyOk) {
+      overall = "partial";
+      summary = "Direct TMDB is blocked on this network, but the server proxy is working.";
+    } else if (!isNative && !tmdbProxyOk && tmdbDirectOk) {
+      overall = "partial";
+      summary = "Direct TMDB is working, but the server proxy is unavailable.";
+    } else {
+      overall = "ok";
+      summary = "All API checks passed.";
+    }
+  } else if (tmdbProxyOk || tmdbDirectOk) {
+    overall = "partial";
+    summary = "Movie data loads, but poster images failed to load.";
+  } else {
+    overall = "error";
+    summary = "Unable to reach TMDB. See the errors below.";
+  }
+
+  return {
+    overall,
+    summary,
+    checkedAt: new Date().toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+    online,
+    items,
+  };
+}
+

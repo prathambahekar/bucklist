@@ -20,7 +20,6 @@ import {
   UserRound,
   MoreHorizontal,
   Clapperboard,
-  Gamepad2,
   MessageSquare,
   Star,
 } from "lucide-react";
@@ -43,7 +42,6 @@ import type { User } from "../lib/firebase";
 import {
   getPriorityConfig,
   getPriorityLabel,
-  type AppMode,
   type WatchlistMovie,
   type BlendRecord,
   type BlendSnapshot,
@@ -54,7 +52,6 @@ import {
 interface BlendViewProps {
   user: User | null;
   authReady: boolean;
-  appMode: AppMode;
   allLocalItems: WatchlistMovie[];
   initialBlendId?: string | null;
   onConsumeInitialBlendId?: () => void;
@@ -130,7 +127,6 @@ function Avatar({
 function formatMediaTypeLabel(type?: string): string {
   if (type === "tv") return "Series";
   if (type === "anime") return "Anime";
-  if (type === "game") return "Game";
   return "Movie";
 }
 
@@ -144,16 +140,12 @@ function formatDisplayName(name: string): string {
   return clean;
 }
 
-function buildPosterFallback(isGaming: boolean): string {
-  return isGaming
-    ? "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 180'%3E%3Crect width='120' height='180' fill='%2318231c'/%3E%3Ccircle cx='60' cy='90' r='20' fill='%2330d158' fill-opacity='0.18'/%3E%3C/svg%3E"
-    : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 180'%3E%3Crect width='120' height='180' fill='%231c1c1e'/%3E%3Ccircle cx='60' cy='90' r='20' fill='%23f5c518' fill-opacity='0.18'/%3E%3C/svg%3E";
-}
+const POSTER_FALLBACK =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 180'%3E%3Crect width='120' height='180' fill='%231c1c1e'/%3E%3Ccircle cx='60' cy='90' r='20' fill='%23f5c518' fill-opacity='0.18'/%3E%3C/svg%3E";
 
 export function BlendView({
   user,
   authReady,
-  appMode,
   allLocalItems,
   initialBlendId = null,
   onConsumeInitialBlendId,
@@ -209,10 +201,9 @@ export function BlendView({
     };
   }, [showMoreMenu]);
 
-  const isGaming = appMode === "gaming";
   const myUid = user?.uid || "";
   const myEmail = normalizeEmail(user?.email || "");
-  const posterFallback = useMemo(() => buildPosterFallback(isGaming), [isGaming]);
+  const posterFallback = POSTER_FALLBACK;
 
   const showToast = (text: string, type: "ok" | "err" = "ok") => {
     setToast({ text, type });
@@ -311,14 +302,13 @@ export function BlendView({
     [activeBlend, myUid]
   );
 
-  // Filter items to match current appMode (cinema vs gaming)
-  const matchesMode = (mediaType?: string) =>
-    isGaming ? mediaType === "game" : mediaType !== "game";
+  // Exclude legacy game items from cinema blend snapshots
+  const isCinemaItem = (mediaType?: string) => mediaType !== "game";
 
   // My live local items (instant reflection, no wait for round-trip)
   const myToWatchItems = useMemo<BlendSnapshotItem[]>(() => {
     return allLocalItems
-      .filter((m) => !m.watched && matchesMode(m.media_type))
+      .filter((m) => !m.watched && isCinemaItem(m.media_type))
       .map((m) => ({
         id: m.id,
         tmdb_id: m.tmdb_id,
@@ -326,22 +316,22 @@ export function BlendView({
         poster_path: m.poster_path,
         release_year: m.release_year,
         media_type:
-          m.media_type === "tv" || m.media_type === "game" || m.media_type === "anime"
+          m.media_type === "tv" || m.media_type === "anime"
             ? m.media_type
             : "movie",
         priority: m.priority || "wanna_see",
         genres: m.genres || [],
         platforms: m.platforms || [],
       }));
-  }, [allLocalItems, isGaming]);
+  }, [allLocalItems]);
 
   const myWatchedTmdbSet = useMemo(() => {
     const set = new Set<number>();
     allLocalItems.forEach((m) => {
-      if (m.watched && matchesMode(m.media_type)) set.add(m.tmdb_id);
+      if (m.watched && isCinemaItem(m.media_type)) set.add(m.tmdb_id);
     });
     return set;
-  }, [allLocalItems, isGaming]);
+  }, [allLocalItems]);
 
   const myToWatchTmdbSet = useMemo(() => {
     const set = new Set<number>();
@@ -352,8 +342,8 @@ export function BlendView({
   const partnerSnapshot = partner?.uid ? snapshots[partner.uid] : undefined;
 
   const friendToWatchItems = useMemo<BlendSnapshotItem[]>(() => {
-    return (partnerSnapshot?.items || []).filter((item) => matchesMode(item.media_type));
-  }, [partnerSnapshot, isGaming]);
+    return (partnerSnapshot?.items || []).filter((item) => isCinemaItem(item.media_type));
+  }, [partnerSnapshot]);
 
   const friendWatchedTmdbSet = useMemo(() => {
     return new Set<number>(partnerSnapshot?.watchedTmdbIds || []);
@@ -393,7 +383,7 @@ export function BlendView({
     allLocalItems.forEach((m) => {
       if (
         m.watched &&
-        matchesMode(m.media_type) &&
+        isCinemaItem(m.media_type) &&
         typeof m.rating === "number" &&
         m.rating > 0
       ) {
@@ -401,15 +391,15 @@ export function BlendView({
       }
     });
     return map;
-  }, [allLocalItems, isGaming]);
+  }, [allLocalItems]);
 
   const friendWatchedRatingsMap = useMemo<Record<string, number>>(() => {
     return partnerSnapshot?.watchedRatings || {};
   }, [partnerSnapshot]);
 
   const modePicks = useMemo(
-    () => picks.filter((p) => matchesMode(p.media_type)),
-    [picks, isGaming]
+    () => picks.filter((p) => isCinemaItem(p.media_type)),
+    [picks]
   );
 
   const upNextPicks = useMemo(
@@ -1192,7 +1182,7 @@ export function BlendView({
                   id: "yours",
                   label: "Yours",
                   count: myToWatchItems.length,
-                  Icon: isGaming ? Gamepad2 : Clapperboard,
+                  Icon: Clapperboard,
                 },
               ] as const
             ).map(({ id, label, count, Icon }) => {
@@ -1254,7 +1244,7 @@ export function BlendView({
                     Nothing saved together yet
                   </p>
                   <p className="text-[13px] text-[var(--text-3)] max-w-[260px] sm:max-w-xs mt-1.5 leading-relaxed">
-                    Tap the heart on any title to queue it for your next {isGaming ? "game" : "watch"} night.
+                    Tap the heart on any title to queue it for your next watch night.
                   </p>
                   <button
                     type="button"
@@ -1492,7 +1482,7 @@ export function BlendView({
                     Nothing from {formatDisplayName(partner.name)} yet
                   </p>
                   <p className="text-[13px] text-[var(--text-3)] max-w-[260px] sm:max-w-xs mt-1.5 leading-relaxed">
-                    Share this blend link with {formatDisplayName(partner.name)} so their {isGaming ? "To Play" : "To Watch"} list syncs here automatically.
+                    Share this blend link with {formatDisplayName(partner.name)} so their To Watch list syncs here automatically.
                   </p>
                   <button
                     type="button"
@@ -1512,7 +1502,7 @@ export function BlendView({
                       ? "In common"
                       : alreadyWatched
                       ? "You watched"
-                      : getPriorityLabel(item.priority, appMode),
+                      : getPriorityLabel(item.priority),
                     showAddBtn: !alreadyInMine && !alreadyWatched,
                     showPinBtn: true,
                     alreadyWatched,
@@ -1530,14 +1520,10 @@ export function BlendView({
                       color: "var(--brand-text)",
                     }}
                   >
-                    {isGaming ? (
-                      <Gamepad2 className="w-6 h-6" />
-                    ) : (
-                      <Clapperboard className="w-6 h-6" />
-                    )}
+                    <Clapperboard className="w-6 h-6" />
                   </div>
                   <p className="text-[16px] font-bold tracking-[-0.02em] text-[var(--text)]">
-                    Your {isGaming ? "To Play" : "To Watch"} list is empty
+                    Your To Watch list is empty
                   </p>
                   <p className="text-[13px] text-[var(--text-3)] max-w-[260px] sm:max-w-xs mt-1.5 leading-relaxed">
                     Add titles to your Bucklist to blend them with {formatDisplayName(partner.name)}.
@@ -1552,7 +1538,7 @@ export function BlendView({
                       ? "In common"
                       : friendWatched
                       ? `${formatDisplayName(partner.name.split(" ")[0] || "Friend")} watched`
-                      : getPriorityLabel(item.priority, appMode),
+                      : getPriorityLabel(item.priority),
                     showPinBtn: true,
                   });
                 })

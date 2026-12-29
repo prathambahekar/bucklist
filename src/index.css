@@ -168,36 +168,6 @@
 }
 
 /* =========================================================
-   GAMING MODE — APPLE SYSTEM GREEN ACCENT
-   ========================================================= */
-[data-app-mode="gaming"] {
-  --brand: #28cd41;
-  --brand-hover: #22b838;
-  --brand-fg: #052e16;
-  --brand-text: #167a29;
-  --brand-soft: rgba(40, 205, 65, 0.14);
-  --brand-border: rgba(22, 122, 41, 0.30);
-  --brand-shadow: rgba(40, 205, 65, 0.25);
-  --brand-grad: linear-gradient(125deg, rgba(40, 205, 65, 0.20) 0%, rgba(40, 205, 65, 0.07) 38%, rgba(255, 255, 255, 0.98) 78%);
-  --brand-grad-border: rgba(40, 205, 65, 0.22);
-  --brand-page-glow: radial-gradient(ellipse 100% 78% at 15% 0%, rgba(40, 205, 65, 0.18) 0%, rgba(40, 205, 65, 0.07) 38%, rgba(40, 205, 65, 0.015) 66%, transparent 86%);
-}
-
-.dark[data-app-mode="gaming"],
-[data-theme="dark"][data-app-mode="gaming"] {
-  --brand: #30d158;
-  --brand-hover: #3ae064;
-  --brand-fg: #052e16;
-  --brand-text: #30d158;
-  --brand-soft: rgba(48, 209, 88, 0.14);
-  --brand-border: rgba(48, 209, 88, 0.30);
-  --brand-shadow: rgba(0, 0, 0, 0.36);
-  --brand-grad: none;
-  --brand-grad-border: rgba(255, 255, 255, 0.09);
-  --brand-page-glow: none;
-}
-
-/* =========================================================
    BASE & TYPOGRAPHY
    ========================================================= */
 @layer base {
@@ -313,12 +283,6 @@
 }
 
 .dark .apple-sheet {
-  background-color: var(--drawer-bg);
-  background-image: none;
-}
-
-.dark[data-app-mode="gaming"] .apple-sheet,
-[data-theme="dark"][data-app-mode="gaming"] .apple-sheet {
   background-color: var(--drawer-bg);
   background-image: none;
 }

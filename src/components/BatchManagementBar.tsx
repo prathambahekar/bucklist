@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import {
   type PriorityLevel,
-  type AppMode,
   PRIORITY_CONFIGS,
   PRIORITY_ORDER,
   getPriorityLabel,
@@ -29,7 +28,6 @@ interface BatchManagementBarProps {
   onBatchAddGenre?: (genre: string) => void;
   onBatchSetPriority?: (priority: PriorityLevel) => void;
   onExitBatchMode: () => void;
-  appMode?: AppMode;
 }
 
 export function BatchManagementBar({
@@ -45,7 +43,6 @@ export function BatchManagementBar({
   onBatchAddGenre,
   onBatchSetPriority,
   onExitBatchMode,
-  appMode = "cinema",
 }: BatchManagementBarProps) {
   const [showTagMenu, setShowTagMenu] = useState(false);
   const [showPriorityMenu, setShowPriorityMenu] = useState(false);
@@ -53,7 +50,6 @@ export function BatchManagementBar({
 
   const count = selectedIds.length;
   const isAllSelected = count > 0 && count === totalCount;
-  const isGaming = appMode === "gaming";
 
   return (
     <div
@@ -103,7 +99,7 @@ export function BatchManagementBar({
               className="flex-1 sm:flex-initial h-[40px] sm:h-[36px] flex items-center justify-center gap-1.5 px-4 rounded-full disabled:opacity-40 disabled:pointer-events-none font-semibold text-xs bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] shadow-[0_3px_12px_var(--brand-shadow)] transition-all active:scale-95 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4 stroke-[2.2]" />
-              <span>{isGaming ? "Mark Played" : "Mark Watched"}</span>
+              <span>Mark Watched</span>
             </button>
           )}
 
@@ -115,7 +111,7 @@ export function BatchManagementBar({
               className="flex-1 sm:flex-initial h-[40px] sm:h-[36px] flex items-center justify-center gap-1.5 px-4 rounded-full disabled:opacity-40 disabled:pointer-events-none font-semibold text-xs bg-[var(--surface)] hover:bg-[var(--card-hover)] text-[var(--text)] shadow-[var(--shadow-xs)] transition-all active:scale-95 cursor-pointer"
             >
               <BookmarkPlus className="w-4 h-4 text-[var(--brand-text)]" />
-              <span>{isGaming ? "To Backlog" : "To Watchlist"}</span>
+              <span>To Watchlist</span>
             </button>
           )}
 
@@ -150,7 +146,7 @@ export function BatchManagementBar({
                   <div className="space-y-0.5">
                     {PRIORITY_ORDER.map((level) => {
                       const cfg = PRIORITY_CONFIGS[level];
-                      const label = getPriorityLabel(level, appMode);
+                      const label = getPriorityLabel(level);
                       return (
                         <button
                           key={level}

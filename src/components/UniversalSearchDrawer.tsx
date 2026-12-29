@@ -5,7 +5,6 @@ import {
   Loader2,
   Film,
   Tv,
-  Gamepad2,
   Star,
   CheckCircle2,
   Bookmark,
@@ -13,9 +12,8 @@ import {
   Sparkles,
   ChevronRight,
 } from "lucide-react";
-import type { SearchResult, WatchlistMovie, AppMode } from "../types";
+import type { SearchResult, WatchlistMovie } from "../types";
 import { searchMovies, getPosterUrl } from "../lib/api";
-import { searchGames } from "../lib/rawgApi";
 import { OttBadge } from "./OttBadge";
 
 interface UniversalSearchDrawerProps {
@@ -28,7 +26,6 @@ interface UniversalSearchDrawerProps {
   onToggleWatched?: (item: SearchResult) => Promise<void> | void;
   existingWatchlistIds: Set<number>;
   existingWatchedIds: Set<number>;
-  appMode?: AppMode;
 }
 
 type SearchFilterScope = "all" | "library" | "movies" | "tv";
@@ -41,7 +38,6 @@ export function UniversalSearchDrawer({
   onSelectMovie,
   existingWatchlistIds,
   existingWatchedIds,
-  appMode = "cinema",
 }: UniversalSearchDrawerProps) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SearchFilterScope>("all");
@@ -49,8 +45,6 @@ export function UniversalSearchDrawer({
   const [isLoading, setIsLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceTimerRef = useRef<number | null>(null);
-
-  const isGaming = appMode === "gaming";
 
   useEffect(() => {
     if (isOpen) {
@@ -90,14 +84,12 @@ export function UniversalSearchDrawer({
       );
       const yearMatch = (item.release_year || "").includes(trimmed);
 
-      if (!isGaming) {
-        if (scope === "movies" && item.media_type === "tv") return false;
-        if (scope === "tv" && item.media_type !== "tv") return false;
-      }
+      if (scope === "movies" && item.media_type === "tv") return false;
+      if (scope === "tv" && item.media_type !== "tv") return false;
 
       return titleMatch || genreMatch || yearMatch;
     });
-  }, [query, movies, watched, scope, isGaming]);
+  }, [query, movies, watched, scope]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -113,31 +105,21 @@ export function UniversalSearchDrawer({
 
     setIsLoading(true);
     debounceTimerRef.current = window.setTimeout(() => {
-      if (isGaming) {
-        searchGames(trimmed)
-          .then((res) => setExternalResults(res))
-          .catch((err) => {
-            console.warn("Universal game search query failed:", err);
-            setExternalResults([]);
-          })
-          .finally(() => setIsLoading(false));
-      } else {
-        searchMovies(trimmed)
-          .then((res) => {
-            let filtered = res;
-            if (scope === "movies") {
-              filtered = res.filter((item) => item.media_type !== "tv");
-            } else if (scope === "tv") {
-              filtered = res.filter((item) => item.media_type === "tv");
-            }
-            setExternalResults(filtered);
-          })
-          .catch((err) => {
-            console.warn("Universal cinema search query failed:", err);
-            setExternalResults([]);
-          })
-          .finally(() => setIsLoading(false));
-      }
+      searchMovies(trimmed)
+        .then((res) => {
+          let filtered = res;
+          if (scope === "movies") {
+            filtered = res.filter((item) => item.media_type !== "tv");
+          } else if (scope === "tv") {
+            filtered = res.filter((item) => item.media_type === "tv");
+          }
+          setExternalResults(filtered);
+        })
+        .catch((err) => {
+          console.warn("Universal cinema search query failed:", err);
+          setExternalResults([]);
+        })
+        .finally(() => setIsLoading(false));
     }, 250);
 
     return () => {
@@ -145,7 +127,7 @@ export function UniversalSearchDrawer({
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [query, scope, isGaming]);
+  }, [query, scope]);
 
   if (!isOpen) return null;
 
@@ -160,9 +142,7 @@ export function UniversalSearchDrawer({
     (item) => !libraryIds.has(item.tmdb_id)
   );
 
-  const placeholderText = isGaming
-    ? "Search backlog, games, genres..."
-    : "Search library, movies, series...";
+  const placeholderText = "Search library, movies, series...";
 
   return (
     <div
@@ -183,11 +163,7 @@ export function UniversalSearchDrawer({
 
           <div className="flex items-center gap-2.5">
             <div className="flex-1 flex items-center gap-2.5 bg-[var(--surface)] shadow-[var(--shadow-xs)] rounded-full px-4 h-[44px] transition-all">
-              {isGaming ? (
-                <Gamepad2 className="w-4 h-4 shrink-0 text-[var(--brand-text)]" />
-              ) : (
-                <Search className="w-4 h-4 shrink-0 text-[var(--brand-text)]" />
-              )}
+              <Search className="w-4 h-4 shrink-0 text-[var(--brand-text)]" />
               <input
                 ref={inputRef}
                 id="universal-search-input"
@@ -231,17 +207,13 @@ export function UniversalSearchDrawer({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {(isGaming
-              ? ([
-                  { id: "all", label: "All Games" },
-                  { id: "library", label: "In Backlog" },
-                ] as const)
-              : ([
-                  { id: "all", label: "All" },
-                  { id: "library", label: "Library" },
-                  { id: "movies", label: "Movies" },
-                  { id: "tv", label: "TV Series" },
-                ] as const)
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "library", label: "Library" },
+                { id: "movies", label: "Movies" },
+                { id: "tv", label: "TV Series" },
+              ] as const
             ).map((tab) => {
               const active = scope === tab.id;
               return (
@@ -272,7 +244,7 @@ export function UniversalSearchDrawer({
                   <div className="flex items-center justify-between px-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5 text-[var(--text-3)]">
                       <Bookmark className="w-3 h-3 text-[var(--brand-text)]" />
-                      {isGaming ? "In Your Backlog" : "In Your Watchlist"}
+                      In Your Watchlist
                     </span>
                     <span className="text-[11px] font-medium tabular-nums text-[var(--text-3)]">
                       {movies.length}
@@ -302,7 +274,7 @@ export function UniversalSearchDrawer({
                               />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center text-[var(--text-3)]">
-                                {isGaming ? <Gamepad2 className="w-4 h-4" /> : <Film className="w-4 h-4" />}
+                                <Film className="w-4 h-4" />
                               </div>
                             )}
                           </div>
@@ -313,7 +285,7 @@ export function UniversalSearchDrawer({
                             <div className="flex items-center gap-1.5 text-[11px] mt-0.5 text-[var(--text-3)]">
                               <span className="tabular-nums">{movie.release_year || "—"}</span>
                               <span>·</span>
-                              <span className="capitalize">{isGaming ? "Game" : movie.media_type === "tv" ? "TV" : "Movie"}</span>
+                              <span className="capitalize">{movie.media_type === "tv" ? "TV" : "Movie"}</span>
                             </div>
                           </div>
                           <ChevronRight className="w-4 h-4 shrink-0 text-[var(--text-3)] group-hover:translate-x-0.5 transition-transform" />
@@ -329,7 +301,7 @@ export function UniversalSearchDrawer({
                   <div className="flex items-center justify-between px-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5 text-[var(--text-3)]">
                       <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                      {isGaming ? "Recently Played" : "Recently Watched"}
+                      Recently Watched
                     </span>
                     <span className="text-[11px] font-medium tabular-nums text-[var(--text-3)]">
                       {watched.length}
@@ -359,7 +331,7 @@ export function UniversalSearchDrawer({
                               />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center text-[var(--text-3)]">
-                                {isGaming ? <Gamepad2 className="w-4 h-4" /> : <Film className="w-4 h-4" />}
+                                <Film className="w-4 h-4" />
                               </div>
                             )}
                           </div>
@@ -374,7 +346,7 @@ export function UniversalSearchDrawer({
                                   {movie.rating}
                                 </span>
                               ) : (
-                                <span>{isGaming ? "Played" : "Watched"}</span>
+                                <span>Watched</span>
                               )}
                               <span>·</span>
                               <span className="tabular-nums">{movie.release_year || "—"}</span>
@@ -390,9 +362,7 @@ export function UniversalSearchDrawer({
 
               {movies.length === 0 && watched.length === 0 && (
                 <div className="text-center py-14 text-xs text-[var(--text-3)]">
-                  {isGaming
-                    ? "Search any game title, genre, or year"
-                    : "Search any movie, series, genre, or year"}
+                  Search any movie, series, genre, or year
                 </div>
               )}
             </div>
@@ -405,7 +375,7 @@ export function UniversalSearchDrawer({
                   <div className="flex items-center justify-between px-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5 text-[var(--brand-text)]">
                       <Bookmark className="w-3 h-3" />
-                      {isGaming ? "In Your Backlog" : "In Your Library"}
+                      In Your Library
                     </span>
                     <span className="text-[11px] font-medium tabular-nums text-[var(--text-3)]">
                       {libraryMatches.length}
@@ -435,7 +405,7 @@ export function UniversalSearchDrawer({
                                 />
                               ) : (
                                 <div className="w-full h-full flex items-center justify-center text-[var(--text-3)]">
-                                  {isGaming ? <Gamepad2 className="w-4 h-4" /> : <Film className="w-4 h-4" />}
+                                  <Film className="w-4 h-4" />
                                 </div>
                               )}
                             </div>
@@ -446,19 +416,19 @@ export function UniversalSearchDrawer({
                                 </h4>
                                 {status === "watchlist" ? (
                                   <span className="h-[19px] inline-flex items-center text-[10px] font-semibold px-2 rounded-full shrink-0 bg-[var(--brand-soft)] text-[var(--brand-text)] leading-none">
-                                    {isGaming ? "To Play" : "To Watch"}
+                                    To Watch
                                   </span>
                                 ) : (
                                   <span className="h-[19px] inline-flex items-center gap-1 text-[10px] bg-emerald-500/[0.13] text-emerald-700 dark:text-emerald-300 font-semibold px-2 rounded-full shrink-0 leading-none">
                                     <Check className="w-2.5 h-2.5 stroke-[2.5]" />
-                                    {isGaming ? "Played" : "Watched"} {item.rating ? `★${item.rating}` : ""}
+                                    Watched {item.rating ? `★${item.rating}` : ""}
                                   </span>
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5 text-[11px] mt-1 flex-wrap text-[var(--text-3)]">
                                 <span className="tabular-nums">{item.release_year || "—"}</span>
                                 <span>·</span>
-                                <span>{isGaming ? "Game" : item.media_type === "tv" ? "TV Series" : "Movie"}</span>
+                                <span>{item.media_type === "tv" ? "TV Series" : "Movie"}</span>
                                 {item.genres && item.genres.length > 0 && (
                                   <>
                                     <span>·</span>
@@ -491,7 +461,7 @@ export function UniversalSearchDrawer({
                     <div className="flex items-center justify-between px-1">
                       <span className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5 text-[var(--text-3)]">
                         <Sparkles className="w-3 h-3" />
-                        {isGaming ? "Discover Games" : "Discover"}
+                        Discover
                       </span>
                       <span className="text-[11px] font-medium tabular-nums text-[var(--text-3)]">
                         {filteredExternalResults.length}
@@ -502,13 +472,13 @@ export function UniversalSearchDrawer({
                   {isLoading && filteredExternalResults.length === 0 && (
                     <div className="flex flex-col items-center justify-center py-12 gap-2 text-[var(--text-3)]">
                       <Loader2 className="w-5 h-5 animate-spin text-[var(--brand-text)]" />
-                      <span className="text-xs">Searching {isGaming ? "games..." : "titles..."}</span>
+                      <span className="text-xs">Searching titles...</span>
                     </div>
                   )}
 
                   {!isLoading && filteredExternalResults.length === 0 && libraryMatches.length === 0 && (
                     <div className="text-center py-14 text-xs text-[var(--text-3)]">
-                      No matching {isGaming ? "games" : "titles"} found for &ldquo;{query}&rdquo;
+                      No matching titles found for &ldquo;{query}&rdquo;
                     </div>
                   )}
 
@@ -540,9 +510,7 @@ export function UniversalSearchDrawer({
                                   />
                                 ) : (
                                   <div className="w-full h-full flex items-center justify-center text-[var(--text-3)]">
-                                    {isGaming ? (
-                                      <Gamepad2 className="w-4 h-4" />
-                                    ) : item.media_type === "tv" ? (
+                                    {item.media_type === "tv" ? (
                                       <Tv className="w-4 h-4" />
                                     ) : (
                                       <Film className="w-4 h-4" />
@@ -557,12 +525,7 @@ export function UniversalSearchDrawer({
                                 <div className="flex items-center gap-1.5 text-[11px] mt-0.5 flex-wrap text-[var(--text-3)]">
                                   <span className="tabular-nums">{item.release_year || "—"}</span>
                                   <span>·</span>
-                                  <span>{isGaming ? "Game" : item.media_type === "tv" ? "TV Series" : "Movie"}</span>
-                                  {item.metacritic && (
-                                    <span className="inline-flex items-center h-[18px] px-2 rounded-full bg-emerald-500/[0.13] text-emerald-700 dark:text-emerald-300 font-semibold text-[10px] tabular-nums leading-none">
-                                      {item.metacritic} Meta
-                                    </span>
-                                  )}
+                                  <span>{item.media_type === "tv" ? "TV Series" : "Movie"}</span>
                                 </div>
                                 {item.platforms && item.platforms.length > 0 && (
                                   <div className="flex items-center gap-1 mt-1.5 flex-wrap">
@@ -577,12 +540,12 @@ export function UniversalSearchDrawer({
                             <div className="flex items-center gap-2 shrink-0">
                               {inWatchlist && (
                                 <span className="h-[20px] inline-flex items-center text-[10px] font-semibold px-2 rounded-full bg-[var(--brand-soft)] text-[var(--brand-text)] leading-none">
-                                  {isGaming ? "Backlog" : "Saved"}
+                                  Saved
                                 </span>
                               )}
                               {inWatched && (
                                 <span className="h-[20px] inline-flex items-center text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 px-2 bg-emerald-500/[0.13] rounded-full leading-none">
-                                  {isGaming ? "Played" : "Watched"}
+                                  Watched
                                 </span>
                               )}
                               <ChevronRight className="w-4 h-4 text-[var(--text-3)] group-hover:translate-x-0.5 transition-transform" />

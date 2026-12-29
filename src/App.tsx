@@ -31,26 +31,17 @@ import {
   FolderPlus,
   Flame,
   ArrowUpDown,
-  Gamepad2,
-  ExternalLink,
   Users,
 } from "lucide-react";
 import {
   getStoredTheme,
   saveStoredTheme,
   applyTheme,
-  applyAppMode,
   type AppTheme,
 } from "./lib/theme";
 import {
   getLocalWatchlist,
   saveLocalWatchlist,
-  getLocalGamesWatchlist,
-  saveLocalGamesWatchlist,
-  getLocalWatchlistForMode,
-  saveLocalWatchlistForMode,
-  getLocalAppMode,
-  saveLocalAppMode,
   getLocalTvProgress,
   getSeriesSeasonRatings,
   getLocalWatchedViewMode,
@@ -75,8 +66,8 @@ import {
   getTmdbApiKey,
   detectMediaType,
   normalizePlatformsList,
+  fetchTmdbTitleDetails,
 } from "./lib/api";
-import { fetchGameDetails, cleanGamePlatformsList } from "./lib/rawgApi";
 import { EpisodeDrawer } from "./components/EpisodeDrawer";
 import { StarRating } from "./components/StarRating";
 import { OttBadge, getPlatformAccentTheme } from "./components/OttBadge";
@@ -99,8 +90,6 @@ import {
   type MovieDetailExtra,
   type TabType,
   type PriorityLevel,
-  type AppMode,
-  type GamePlayStatus,
   type BlendSnapshotItem,
   type BlendPick,
   PRIORITY_CONFIGS,
@@ -144,7 +133,6 @@ function getLocalTodayString(): string {
 }
 
 export default function App() {
-  const [appMode, setAppMode] = useState<AppMode>(() => getLocalAppMode());
   const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
   const [initialBlendId, setInitialBlendId] = useState<string | null>(() => {
     try {
@@ -186,10 +174,6 @@ export default function App() {
     mq.addEventListener?.("change", listener);
     return () => mq.removeEventListener?.("change", listener);
   }, [theme]);
-
-  useEffect(() => {
-    applyAppMode(appMode);
-  }, [appMode]);
 
   const syncItemIfSignedIn = useCallback((item: WatchlistMovie) => {
     const uid = userRef.current?.uid;
@@ -259,8 +243,6 @@ export default function App() {
   );
   const [userWatchedVenue, setUserWatchedVenue] = useState<WatchVenueType>("ott");
   const [userWatchedPlatform, setUserWatchedPlatform] = useState<string>("");
-  const [userHoursPlayed, setUserHoursPlayed] = useState<string>("");
-  const [userPlayStatus, setUserPlayStatus] = useState<GamePlayStatus>("beaten");
   const [blendPartners, setBlendPartners] = useState<{ id: string; name: string; photo: string }[]>([]);
   const [userWatchedWith, setUserWatchedWith] = useState<{ name: string; photo: string } | null>(null);
   const [detailMovie, setDetailMovie] = useState<WatchlistMovie | SearchResult | null>(null);
@@ -272,7 +254,6 @@ export default function App() {
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
   const [selectedPriorityFilter, setSelectedPriorityFilter] = useState<PriorityLevel | "all">("all");
-  const [selectedPlayStatus, setSelectedPlayStatus] = useState<GamePlayStatus | "all">("all");
   const [selectedFriendFilter, setSelectedFriendFilter] = useState<string | null>(null);
   const [needsRatingOnly, setNeedsRatingOnly] = useState<boolean>(false);
   const [toWatchSortBy, setToWatchSortBy] = useState<"priority" | "newest" | "release" | "title">("priority");
@@ -381,29 +362,13 @@ export default function App() {
     saveLocalWatchedCategory(cat);
   }, []);
 
-  const handleToggleAppMode = useCallback(
-    (newMode: AppMode) => {
-      setAppMode(newMode);
-      saveLocalAppMode(newMode);
-      setSelectedGenre(null);
-      setSelectedPlatform(null);
-      setSelectedPriorityFilter("all");
-      setSelectedPlayStatus("all");
-      handleSetWatchedCategory("all");
-    },
-    [handleSetWatchedCategory]
-  );
-
   const getActiveWatchlist = useCallback(() => {
-    return getLocalWatchlistForMode(appMode);
-  }, [appMode]);
+    return getLocalWatchlist();
+  }, []);
 
-  const saveActiveWatchlist = useCallback(
-    (data: WatchlistMovie[]) => {
-      saveLocalWatchlistForMode(appMode, data);
-    },
-    [appMode]
-  );
+  const saveActiveWatchlist = useCallback((data: WatchlistMovie[]) => {
+    saveLocalWatchlist(data);
+  }, []);
 
   // Load TV progress
   useEffect(() => {
@@ -494,7 +459,7 @@ export default function App() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const all = getLocalWatchlistForMode(appMode);
+      const all = getLocalWatchlist();
 
       // Collect known TV IDs only from items that are verified as TV
       const tvIds = new Set<number>();
@@ -503,52 +468,50 @@ export default function App() {
       });
       setKnownTvTmdbIds(tvIds);
 
-      // Auto-detect missing media types in background if cinema mode
-      if (appMode === "cinema") {
-        const missingMedia = all.filter((m) => !m.media_type);
-        if (missingMedia.length > 0) {
-          Promise.all(
-            missingMedia.map(async (item) => {
-              const detected = await detectMediaType(item.tmdb_id, item.title, item.release_year);
-              return { id: item.id, tmdb_id: item.tmdb_id, media_type: detected };
-            })
-          ).then((results) => {
-            let hasNewTv = false;
-            const updatedTvIds = new Set(tvIds);
-            results.forEach((r) => {
-              if (r.media_type === "tv") {
-                updatedTvIds.add(r.tmdb_id);
-                hasNewTv = true;
-              }
-            });
-
-            if (hasNewTv) {
-              setKnownTvTmdbIds(updatedTvIds);
+      // Auto-detect missing media types in background
+      const missingMedia = all.filter((m) => !m.media_type);
+      if (missingMedia.length > 0) {
+        Promise.all(
+          missingMedia.map(async (item) => {
+            const detected = await detectMediaType(item.tmdb_id, item.title, item.release_year);
+            return { id: item.id, tmdb_id: item.tmdb_id, media_type: detected };
+          })
+        ).then((results) => {
+          let hasNewTv = false;
+          const updatedTvIds = new Set(tvIds);
+          results.forEach((r) => {
+            if (r.media_type === "tv") {
+              updatedTvIds.add(r.tmdb_id);
+              hasNewTv = true;
             }
+          });
 
-            // Update local state with accurately detected types
-            setMovies((prev) =>
-              prev.map((m) => {
-                const res = results.find((r) => r.id === m.id);
-                return res ? { ...m, media_type: res.media_type } : m;
-              })
-            );
-            setWatched((prev) =>
-              prev.map((m) => {
-                const res = results.find((r) => r.id === m.id);
-                return res ? { ...m, media_type: res.media_type } : m;
-              })
-            );
+          if (hasNewTv) {
+            setKnownTvTmdbIds(updatedTvIds);
+          }
 
-            // Also persist back to local storage
-            const current = getLocalWatchlistForMode(appMode);
-            const updatedLocal = current.map((m) => {
+          // Update local state with accurately detected types
+          setMovies((prev) =>
+            prev.map((m) => {
               const res = results.find((r) => r.id === m.id);
               return res ? { ...m, media_type: res.media_type } : m;
-            });
-            saveLocalWatchlistForMode(appMode, updatedLocal);
+            })
+          );
+          setWatched((prev) =>
+            prev.map((m) => {
+              const res = results.find((r) => r.id === m.id);
+              return res ? { ...m, media_type: res.media_type } : m;
+            })
+          );
+
+          // Also persist back to local storage
+          const current = getLocalWatchlist();
+          const updatedLocal = current.map((m) => {
+            const res = results.find((r) => r.id === m.id);
+            return res ? { ...m, media_type: res.media_type } : m;
           });
-        }
+          saveLocalWatchlist(updatedLocal);
+        });
       }
 
       setMovies(all.filter((m) => !m.watched));
@@ -560,7 +523,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [appMode]);
+  }, []);
 
   useEffect(() => {
     fetchAll();
@@ -586,7 +549,7 @@ export default function App() {
         const res = await syncUserDataOnLogin(nextUser);
         setTheme(res.syncedTheme);
         setTvProgressMap(res.mergedTvProgress);
-        const activeList = getLocalWatchlistForMode(getLocalAppMode());
+        const activeList = getLocalWatchlist();
         setMovies(activeList.filter((m) => !m.watched));
         setWatched(
           activeList
@@ -597,6 +560,7 @@ export default function App() {
         setLastSyncedAt(new Date());
       } catch (err) {
         console.error("[Firebase] Initial sync failed:", err);
+        syncedUidRef.current = null;
         setSyncStatus("error");
       }
     });
@@ -619,8 +583,7 @@ export default function App() {
       window.clearTimeout(blendSyncTimerRef.current);
     }
     blendSyncTimerRef.current = window.setTimeout(() => {
-      const combined = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
-      syncMySnapshotToAllBlends(user.uid, combined).catch(() => {});
+      syncMySnapshotToAllBlends(user.uid, getLocalWatchlist()).catch(() => {});
     }, 1800);
     return () => {
       if (blendSyncTimerRef.current) {
@@ -687,23 +650,16 @@ export default function App() {
         const processed = readProcessed();
         let processedDirty = false;
         let cinemaItems: WatchlistMovie[] | null = null;
-        let gamingItems: WatchlistMovie[] | null = null;
         let cinemaDirty = false;
-        let gamingDirty = false;
         const newlyAddedForActiveMode: WatchlistMovie[] = [];
 
         for (const pick of watchedPicks) {
+          if ((pick.media_type as string) === "game") continue;
           const syncKey = `${partner.id}:${pick.id}:${pick.watchedDate || "1"}`;
           if (processed.has(syncKey)) continue;
 
-          const isGamePick = pick.media_type === "game";
-          if (isGamePick) {
-            if (!gamingItems) gamingItems = getLocalGamesWatchlist();
-          } else {
-            if (!cinemaItems) cinemaItems = getLocalWatchlist();
-          }
-          const targetList = isGamePick ? gamingItems! : cinemaItems!;
-          const existingWatched = targetList.find(
+          if (!cinemaItems) cinemaItems = getLocalWatchlist();
+          const existingWatched = cinemaItems.find(
             (m) => m.tmdb_id === pick.tmdb_id && m.watched
           );
 
@@ -715,7 +671,7 @@ export default function App() {
             continue;
           }
 
-          const existingToWatch = targetList.find(
+          const existingToWatch = cinemaItems.find(
             (m) => m.tmdb_id === pick.tmdb_id && !m.watched
           );
 
@@ -727,7 +683,6 @@ export default function App() {
                 rating: null,
                 watched_with_name: partner.name,
                 watched_with_photo: partner.photo || null,
-                play_status: isGamePick ? "beaten" : existingToWatch.play_status,
               }
             : {
                 id: "wl_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6),
@@ -735,43 +690,29 @@ export default function App() {
                 title: pick.title,
                 poster_path: pick.poster_path,
                 release_year: pick.release_year,
-                media_type: pick.media_type,
+                media_type: pick.media_type === "tv" || pick.media_type === "anime" ? pick.media_type : "movie",
                 genres: pick.genres || [],
-                platforms: isGamePick
-                  ? cleanGamePlatformsList(pick.platforms || [])
-                  : normalizePlatformsList(pick.platforms || []),
+                platforms: normalizePlatformsList(pick.platforms || []),
                 watched: true,
                 watched_date: pick.watchedDate || getLocalTodayString(),
                 watched_with_name: partner.name,
                 watched_with_photo: partner.photo || null,
                 rating: null,
                 created_at: new Date().toISOString(),
-                play_status: isGamePick ? "beaten" : undefined,
               };
 
-          const updatedList = [
+          cinemaItems = [
             promoted,
-            ...targetList.filter((m) => m.tmdb_id !== pick.tmdb_id),
+            ...cinemaItems.filter((m) => m.tmdb_id !== pick.tmdb_id),
           ];
-
-          if (isGamePick) {
-            gamingItems = updatedList;
-            gamingDirty = true;
-          } else {
-            cinemaItems = updatedList;
-            cinemaDirty = true;
-          }
+          cinemaDirty = true;
 
           syncWatchlistItemToCloud(user.uid, promoted).catch(() => {});
-
-          if ((isGamePick && appMode === "gaming") || (!isGamePick && appMode === "cinema")) {
-            newlyAddedForActiveMode.push(promoted);
-          }
+          newlyAddedForActiveMode.push(promoted);
         }
 
         if (processedDirty) writeProcessed(processed);
         if (cinemaDirty && cinemaItems) saveLocalWatchlist(cinemaItems);
-        if (gamingDirty && gamingItems) saveLocalGamesWatchlist(gamingItems);
 
         if (newlyAddedForActiveMode.length > 0) {
           const addedTmdbSet = new Set(newlyAddedForActiveMode.map((m) => m.tmdb_id));
@@ -787,7 +728,7 @@ export default function App() {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [user?.uid, blendPartners, appMode]);
+  }, [user?.uid, blendPartners]);
 
   const handleSignIn = useCallback(async () => {
     const signedIn = await loginWithGoogle();
@@ -849,33 +790,11 @@ export default function App() {
       return;
     }
 
-    if (detailMovie.media_type === "game" || appMode === "gaming") {
-      (async () => {
-        setDetailExtraLoading(true);
-        try {
-          const gameResult = await fetchGameDetails(detailMovie.tmdb_id);
-          if (gameResult?.detailExtra) {
-            setDetailExtra(gameResult.detailExtra);
-          }
-        } catch (e) {
-          console.error("Game detail fetch error:", e);
-        } finally {
-          setDetailExtraLoading(false);
-        }
-      })();
-      return;
-    }
-
-    const tmdbKey = getTmdbApiKey();
     const primaryType = detailMovie.media_type === "tv" ? "tv" : "movie";
     const secondaryType = primaryType === "tv" ? "movie" : "tv";
 
     async function fetchTmdbDetail(type: "tv" | "movie") {
-      const res = await fetch(
-        `https://api.themoviedb.org/3/${type}/${detailMovie!.tmdb_id}?api_key=${tmdbKey}&append_to_response=credits,videos&language=en-US`
-      );
-      if (!res.ok) return null;
-      return res.json();
+      return fetchTmdbTitleDetails(type, detailMovie!.tmdb_id);
     }
 
     (async () => {
@@ -941,7 +860,7 @@ export default function App() {
         setDetailExtraLoading(false);
       }
     })();
-  }, [detailMovie, appMode]);
+  }, [detailMovie]);
 
   const handleSelectPriorityAndAdd = useCallback(
     (priority: PriorityLevel, item: SearchResult | WatchlistMovie) => {
@@ -971,26 +890,20 @@ export default function App() {
         setMovies((prev) => [unwatchedMovie, ...prev.filter((m) => m.id !== existingInWatched.id)]);
         syncItemIfSignedIn(unwatchedMovie);
       } else {
-        const isGameItem = item.media_type === "game" || appMode === "gaming";
         const newRecord: WatchlistMovie = {
           id: "wl_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6),
           tmdb_id: item.tmdb_id,
           title: item.title,
           poster_path: item.poster_path,
           release_year: item.release_year,
-          media_type: item.media_type || (appMode === "gaming" ? "game" : "movie"),
+          media_type: item.media_type || "movie",
           genres: item.genres || [],
-          platforms: isGameItem
-            ? cleanGamePlatformsList(item.platforms || [])
-            : normalizePlatformsList(item.platforms || []),
+          platforms: normalizePlatformsList(item.platforms || []),
           priority,
           watched: false,
           watched_date: null,
           rating: null,
           created_at: new Date().toISOString(),
-          metacritic: item.metacritic ?? null,
-          playtime_hours: "playtime_hours" in item ? (item.playtime_hours ?? null) : null,
-          play_status: isGameItem ? "backlog" : undefined,
         };
         const updated = [newRecord, ...current];
         saveActiveWatchlist(updated);
@@ -1000,7 +913,7 @@ export default function App() {
       setPriorityModalMovie(null);
       setAddingId(null);
     },
-    [getActiveWatchlist, saveActiveWatchlist, appMode, syncItemIfSignedIn]
+    [getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
   );
 
   async function handleAdd(item: SearchResult) {
@@ -1044,19 +957,18 @@ export default function App() {
 
   const handleAddFromBlend = useCallback(
     (item: BlendSnapshotItem | BlendPick) => {
-      const isGameItem = item.media_type === "game" || appMode === "gaming";
       handleSelectPriorityAndAdd("wanna_see", {
         tmdb_id: item.tmdb_id,
         title: item.title,
         poster_path: item.poster_path,
         release_year: item.release_year,
-        media_type: item.media_type || (isGameItem ? "game" : "movie"),
+        media_type: item.media_type === "tv" || item.media_type === "anime" ? item.media_type : "movie",
         overview: null,
         genres: item.genres || [],
         platforms: item.platforms || [],
       });
     },
-    [appMode, handleSelectPriorityAndAdd]
+    [handleSelectPriorityAndAdd]
   );
 
   const handleOpenDetailFromBlend = useCallback(
@@ -1071,7 +983,7 @@ export default function App() {
         title: item.title,
         poster_path: item.poster_path,
         release_year: item.release_year,
-        media_type: item.media_type,
+        media_type: item.media_type === "tv" || item.media_type === "anime" ? item.media_type : "movie",
         overview: null,
         genres: item.genres || [],
         platforms: item.platforms || [],
@@ -1100,12 +1012,6 @@ export default function App() {
         movie.watched_platform ||
           (movie.platforms && movie.platforms.length > 0 ? movie.platforms[0] : "")
       );
-      setUserHoursPlayed(
-        typeof movie.hours_played === "number" && movie.hours_played > 0
-          ? String(movie.hours_played)
-          : ""
-      );
-      setUserPlayStatus(movie.play_status === "dropped" ? "dropped" : "beaten");
       setUserWatchedWith(
         movie.watched_with_name
           ? { name: movie.watched_with_name, photo: movie.watched_with_photo || "" }
@@ -1124,7 +1030,6 @@ export default function App() {
       pendingTogetherWatchedRef.current = { blendId, pickId: pick.id };
       const current = getActiveWatchlist();
       const existing = current.find((m) => m.tmdb_id === pick.tmdb_id);
-      const isGameItem = pick.media_type === "game" || appMode === "gaming";
 
       const targetMovie: WatchlistMovie = existing
         ? {
@@ -1138,42 +1043,20 @@ export default function App() {
             title: pick.title,
             poster_path: pick.poster_path,
             release_year: pick.release_year,
-            media_type: pick.media_type,
+            media_type: pick.media_type === "tv" || pick.media_type === "anime" ? pick.media_type : "movie",
             genres: pick.genres || [],
-            platforms: isGameItem
-              ? cleanGamePlatformsList(pick.platforms || [])
-              : normalizePlatformsList(pick.platforms || []),
+            platforms: normalizePlatformsList(pick.platforms || []),
             watched: false,
             watched_date: getLocalTodayString(),
             watched_with_name: partnerInfo.name,
             watched_with_photo: partnerInfo.photo || null,
             rating: 5,
             created_at: new Date().toISOString(),
-            play_status: isGameItem ? "beaten" : undefined,
           };
 
       handleOpenWatchedModal(targetMovie, existing?.rating ?? 5);
     },
-    [getActiveWatchlist, appMode, handleOpenWatchedModal]
-  );
-
-  const handleUpdateGameStatus = useCallback(
-    (movie: WatchlistMovie, status: GamePlayStatus) => {
-      const current = getActiveWatchlist();
-      const updatedMovie: WatchlistMovie = {
-        ...movie,
-        play_status: status,
-      };
-      const updated = current.map((m) => (m.id === movie.id ? updatedMovie : m));
-      saveActiveWatchlist(updated);
-      setMovies((prev) => prev.map((m) => (m.id === movie.id ? updatedMovie : m)));
-      setWatched((prev) => prev.map((m) => (m.id === movie.id ? updatedMovie : m)));
-      setDetailMovie((prev) =>
-        prev && "id" in prev && prev.id === movie.id ? updatedMovie : prev
-      );
-      syncItemIfSignedIn(updatedMovie);
-    },
-    [getActiveWatchlist, saveActiveWatchlist, syncItemIfSignedIn]
+    [getActiveWatchlist, handleOpenWatchedModal]
   );
 
   const handleToggleWatched = useCallback(
@@ -1192,30 +1075,24 @@ export default function App() {
         handleOpenWatchedModal(existingInWatchlist, 5);
       } else {
         const todayDate = getLocalTodayString();
-        const isGameItem = item.media_type === "game" || appMode === "gaming";
         const newRecord: WatchlistMovie = {
           id: "wl_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6),
           tmdb_id: item.tmdb_id,
           title: item.title,
           poster_path: item.poster_path,
           release_year: item.release_year,
-          media_type: item.media_type || (appMode === "gaming" ? "game" : "movie"),
+          media_type: item.media_type || "movie",
           genres: item.genres || [],
-          platforms: isGameItem
-            ? cleanGamePlatformsList(item.platforms || [])
-            : normalizePlatformsList(item.platforms || []),
+          platforms: normalizePlatformsList(item.platforms || []),
           watched: false,
           watched_date: todayDate,
           rating: 5,
           created_at: new Date().toISOString(),
-          metacritic: item.metacritic ?? null,
-          playtime_hours: item.playtime_hours ?? null,
-          play_status: isGameItem ? "beaten" : undefined,
         };
         handleOpenWatchedModal(newRecord, 5);
       }
     },
-    [getActiveWatchlist, saveActiveWatchlist, handleOpenWatchedModal, appMode, removeItemIfSignedIn]
+    [getActiveWatchlist, saveActiveWatchlist, handleOpenWatchedModal, removeItemIfSignedIn]
   );
 
   const handleAddToWatched = useCallback(
@@ -1236,17 +1113,14 @@ export default function App() {
     } else if (userWatchedVenue === "other") {
       finalPlatform = userWatchedPlatform.trim() || "Other";
     } else {
-      // OTT / Gaming platform
+      // OTT platform
       finalPlatform =
         userWatchedPlatform.trim() ||
         (watchedModalMovie.platforms && watchedModalMovie.platforms[0]) ||
-        (appMode === "gaming" ? "PC" : "OTT");
+        "OTT";
     }
 
     const updatedPlatforms = [finalPlatform];
-
-    const parsedHours = parseFloat(userHoursPlayed);
-    const isGameItem = watchedModalMovie.media_type === "game" || appMode === "gaming";
 
     const updatedMovie: WatchlistMovie = {
       ...watchedModalMovie,
@@ -1258,11 +1132,6 @@ export default function App() {
       watched_with_name: userWatchedWith?.name ?? null,
       watched_with_photo: userWatchedWith?.name ? (userWatchedWith.photo || null) : null,
       platforms: updatedPlatforms,
-      hours_played:
-        isGameItem && !isNaN(parsedHours) && parsedHours >= 0
-          ? Number(parsedHours.toFixed(1))
-          : watchedModalMovie.hours_played ?? null,
-      play_status: isGameItem ? userPlayStatus : watchedModalMovie.play_status,
     };
 
     setMovies((prev) => prev.filter((m) => m.tmdb_id !== watchedModalMovie.tmdb_id));
@@ -1678,24 +1547,6 @@ export default function App() {
     };
   }, [movies, selectedGenre, selectedPlatform]);
 
-  const playStatusCounts = useMemo(() => {
-    let baseList = movies;
-    if (selectedGenre) baseList = baseList.filter((m) => (m.genres || []).includes(selectedGenre));
-    if (selectedPlatform) baseList = baseList.filter((m) => (m.platforms || []).includes(selectedPlatform));
-    let backlog = 0;
-    let playing = 0;
-    let beaten = 0;
-    let dropped = 0;
-    baseList.forEach((m) => {
-      const s = m.play_status || "backlog";
-      if (s === "playing") playing++;
-      else if (s === "beaten") beaten++;
-      else if (s === "dropped") dropped++;
-      else backlog++;
-    });
-    return { all: baseList.length, backlog, playing, beaten, dropped };
-  }, [movies, selectedGenre, selectedPlatform]);
-
   const processList = useCallback(
     (list: WatchlistMovie[], isWatchlistTab: boolean = false) => {
       let filtered = list;
@@ -1711,12 +1562,6 @@ export default function App() {
       }
       if (!isWatchlistTab && needsRatingOnly) {
         filtered = filtered.filter((m) => !m.rating);
-      }
-      if (appMode === "gaming" && selectedPlayStatus !== "all") {
-        filtered = filtered.filter((m) => {
-          const fallbackStatus: GamePlayStatus = m.watched ? "beaten" : "backlog";
-          return (m.play_status || fallbackStatus) === selectedPlayStatus;
-        });
       }
 
       const PRIORITY_RANK: Record<PriorityLevel, number> = {
@@ -1763,7 +1608,7 @@ export default function App() {
         return dateB - dateA;
       });
     },
-    [selectedGenre, selectedPlatform, selectedPriorityFilter, selectedFriendFilter, needsRatingOnly, selectedPlayStatus, appMode, toWatchSortBy, watchedSortBy]
+    [selectedGenre, selectedPlatform, selectedPriorityFilter, selectedFriendFilter, needsRatingOnly, toWatchSortBy, watchedSortBy]
   );
 
   const displayMovies = useMemo(() => processList(movies, true), [movies, processList]);
@@ -1932,9 +1777,7 @@ export default function App() {
     const showCardPriorityBadge = !isWatchedTab && itemPriority === "must_watch";
 
     const defaultFallbackPoster =
-      appMode === "gaming" || item.media_type === "game"
-        ? "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%2318231c'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%2330d158' fill-opacity='0.14'/%3E%3Crect x='116' y='194' width='68' height='32' rx='16' stroke='%2330d158' stroke-width='4' fill='none'/%3E%3Cpath d='M134 205v10M129 210h10' stroke='%2330d158' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='164' cy='207' r='2.5' fill='%2330d158'/%3E%3Ccircle cx='170' cy='213' r='2.5' fill='%2330d158'/%3E%3C/svg%3E"
-        : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%231c1c1e'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%23f5c518' fill-opacity='0.14'/%3E%3Crect x='122' y='184' width='56' height='52' rx='8' stroke='%23f5c518' stroke-width='4' fill='none'/%3E%3Cpath d='M134 184v52M166 184v52M122 200h12M122 220h12M166 200h12M166 220h12' stroke='%23f5c518' stroke-width='3'/%3E%3C/svg%3E";
+      "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%231c1c1e'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%23f5c518' fill-opacity='0.14'/%3E%3Crect x='122' y='184' width='56' height='52' rx='8' stroke='%23f5c518' stroke-width='4' fill='none'/%3E%3Cpath d='M134 184v52M166 184v52M122 200h12M122 220h12M166 200h12M166 220h12' stroke='%23f5c518' stroke-width='3'/%3E%3C/svg%3E";
 
     const handleImgError = (e: React.SyntheticEvent<HTMLImageElement>) => {
       const target = e.currentTarget;
@@ -1954,7 +1797,7 @@ export default function App() {
           disabled={isBatchMode}
           onSwipeRight={handleCardSwipeRight}
           onSwipeLeft={handleCardSwipeLeft}
-          rightActionLabel={isWatchedTab ? "Rate" : (appMode === "gaming" ? "Played" : "Watched")}
+          rightActionLabel={isWatchedTab ? "Rate" : "Watched"}
           leftActionLabel="Delete"
           className="h-full"
         >
@@ -2030,7 +1873,7 @@ export default function App() {
           disabled={isBatchMode}
           onSwipeRight={handleCardSwipeRight}
           onSwipeLeft={handleCardSwipeLeft}
-          rightActionLabel={isWatchedTab ? "Rate" : (appMode === "gaming" ? "Played" : "Watched")}
+          rightActionLabel={isWatchedTab ? "Rate" : "Watched"}
           leftActionLabel="Delete"
         >
           <div
@@ -2083,7 +1926,6 @@ export default function App() {
                       priority="must_watch"
                       size="xs"
                       interactive={!isBatchMode}
-                      appMode={appMode}
                       onSelectPriority={(newP) => handleUpdatePriority(item, newP)}
                     />
                   )}
@@ -2092,9 +1934,7 @@ export default function App() {
                 {/* Refined Type + Year Line */}
                 <div className="flex items-center gap-2 text-[12.5px] leading-tight">
                   <span className="font-medium text-[var(--text-2)]">
-                    {appMode === "gaming" || item.media_type === "game"
-                      ? "Game"
-                      : isItemAnime(item)
+                    {isItemAnime(item)
                       ? "Anime"
                       : isTv
                       ? "TV Series"
@@ -2193,7 +2033,7 @@ export default function App() {
         disabled={isBatchMode}
         onSwipeRight={handleCardSwipeRight}
         onSwipeLeft={handleCardSwipeLeft}
-        rightActionLabel={isWatchedTab ? "Rate" : (appMode === "gaming" ? "Played" : "Watched")}
+        rightActionLabel={isWatchedTab ? "Rate" : "Watched"}
         leftActionLabel="Delete"
       >
         <div
@@ -2277,15 +2117,12 @@ export default function App() {
                     priority="must_watch"
                     size="xs"
                     interactive={!isBatchMode}
-                    appMode={appMode}
                     onSelectPriority={(newP) => handleUpdatePriority(item, newP)}
                   />
                 )}
 
-                <span className={appMode === "gaming" || item.media_type === "game" ? "text-[var(--brand-text)] font-medium" : ""}>
-                  {appMode === "gaming" || item.media_type === "game"
-                    ? "Game"
-                    : isItemAnime(item)
+                <span>
+                  {isItemAnime(item)
                     ? isTv ? "Anime Series" : "Anime Film"
                     : isTv
                     ? "TV Series"
@@ -2297,41 +2134,6 @@ export default function App() {
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{item.release_year}</span>
                   </>
-                )}
-
-                {(appMode === "gaming" || item.media_type === "game") && item.metacritic && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span
-                      className={`inline-flex items-center h-[19px] px-2 rounded-full text-[10px] font-semibold tabular-nums leading-none ${
-                        item.metacritic >= 85
-                          ? "bg-emerald-500/[0.10] dark:bg-emerald-400/[0.12] text-emerald-700 dark:text-emerald-300"
-                          : item.metacritic >= 75
-                          ? "bg-amber-500/[0.10] dark:bg-amber-400/[0.12] text-amber-800 dark:text-amber-300"
-                          : "bg-[var(--surface2)] text-[var(--text-2)]"
-                      }`}
-                    >
-                      {item.metacritic} Meta
-                    </span>
-                  </>
-                )}
-
-                {(appMode === "gaming" || item.media_type === "game") && item.play_status === "playing" && !item.watched && (
-                  <span className="inline-flex items-center h-[19px] px-2 rounded-full text-[10px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-text)] leading-none">
-                    Playing
-                  </span>
-                )}
-
-                {(appMode === "gaming" || item.media_type === "game") && item.play_status === "dropped" && (
-                  <span className="inline-flex items-center h-[19px] px-2 rounded-full text-[10px] font-semibold bg-rose-500/[0.10] dark:bg-rose-400/[0.12] text-rose-700 dark:text-rose-300 leading-none">
-                    Dropped
-                  </span>
-                )}
-
-                {(appMode === "gaming" || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
-                  <span className="text-[10.5px] font-medium text-[var(--text-2)] tabular-nums">
-                    {item.hours_played}h
-                  </span>
                 )}
 
                 {isWatchedTab && item.watched_with_name && (
@@ -2413,7 +2215,7 @@ export default function App() {
                       className="w-full flex items-center justify-center gap-1.5 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-200 active:scale-[0.98] shadow-[0_2px_10px_var(--brand-shadow)] py-2 px-3 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-                      <span className="whitespace-nowrap">{appMode === "gaming" ? "Mark as Played" : "Mark as Watched"}</span>
+                      <span className="whitespace-nowrap">Mark as Watched</span>
                     </button>
                   )
                 ) : (
@@ -2448,12 +2250,6 @@ export default function App() {
                     </button>
 
                     <div className="flex items-center gap-1.5">
-                      {(appMode === "gaming" || item.media_type === "game") && item.play_status === "beaten" && (
-                        <span className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full text-[11px] font-medium bg-emerald-500/[0.10] dark:bg-emerald-400/[0.12] text-emerald-700 dark:text-emerald-300 leading-none">
-                          <Check className="w-3 h-3 stroke-[2.5]" />
-                          <span>Beaten</span>
-                        </span>
-                      )}
 
                       {isTv && (
                         <button
@@ -2505,37 +2301,12 @@ export default function App() {
               id="logo-badge"
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-[13px] bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center shadow-[0_4px_14px_var(--brand-shadow)] transition-all duration-300 shrink-0"
             >
-              {appMode === "gaming" ? (
-                <Gamepad2 className="w-5 h-5 stroke-[2.2]" />
-              ) : (
-                <Bookmark className="w-5 h-5 fill-current stroke-[2.2]" />
-              )}
+              <Bookmark className="w-5 h-5 fill-current stroke-[2.2]" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-lg sm:text-xl font-bold tracking-[-0.025em] text-[var(--text)] shrink-0 whitespace-nowrap">
-                  Bucklist
-                </h1>
-                {/* Mode Switcher Pill */}
-                <button
-                  id="media-mode-toggle-badge"
-                  type="button"
-                  onClick={() => handleToggleAppMode(appMode === "cinema" ? "gaming" : "cinema")}
-                  className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full text-[11px] font-semibold transition-all duration-200 cursor-pointer bg-[var(--brand-soft)] ring-1 ring-inset ring-[var(--brand-border)] text-[var(--brand-text)] active:scale-95 hover:brightness-110 shrink-0 whitespace-nowrap leading-none"
-                  title={
-                    appMode === "cinema"
-                      ? "Switch to Gaming Bucklist (Video Games)"
-                      : "Switch to Cinema Bucklist (Movies & Shows)"
-                  }
-                >
-                  {appMode === "gaming" ? (
-                    <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
-                  ) : (
-                    <Film className="w-3 h-3 shrink-0" />
-                  )}
-                  <span>{appMode === "gaming" ? "Gaming" : "Cinema"}</span>
-                </button>
-              </div>
+              <h1 className="text-lg sm:text-xl font-bold tracking-[-0.025em] text-[var(--text)] shrink-0 whitespace-nowrap">
+                Bucklist
+              </h1>
             </div>
           </div>
 
@@ -2579,7 +2350,6 @@ export default function App() {
             }}
             theme={theme}
             onThemeChange={handleSetTheme}
-            appMode={appMode}
             user={user}
             authReady={authReady}
             syncStatus={syncStatus}
@@ -2593,8 +2363,7 @@ export default function App() {
           <BlendView
             user={user}
             authReady={authReady}
-            appMode={appMode}
-            allLocalItems={[...getLocalWatchlist(), ...getLocalGamesWatchlist()]}
+            allLocalItems={getLocalWatchlist()}
             initialBlendId={initialBlendId}
             onConsumeInitialBlendId={() => {
               setInitialBlendId(null);
@@ -2623,11 +2392,11 @@ export default function App() {
                   type="button"
                   onClick={() => setShowFilters(!showFilters)}
                   className={`flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-full text-xs font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
-                    showFilters || selectedGenre || selectedPlatform || (tab === "towatch" && selectedPriorityFilter !== "all") || (appMode === "gaming" && selectedPlayStatus !== "all")
+                    showFilters || selectedGenre || selectedPlatform || (tab === "towatch" && selectedPriorityFilter !== "all")
                       ? "bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold"
                       : "bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
                   }`}
-                  title={appMode === "gaming" ? "Filter by Priority, Status, Platform & Genre" : "Filter by Priority, OTT & Genre"}
+                  title="Filter by Priority, OTT & Genre"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                   <span>Filters</span>
@@ -2835,7 +2604,6 @@ export default function App() {
             {(selectedGenre ||
               selectedPlatform ||
               (tab === "towatch" && selectedPriorityFilter !== "all") ||
-              (appMode === "gaming" && selectedPlayStatus !== "all") ||
               (tab === "watched" && watchedCategory !== "all")) && (
               <div id="active-filter-chips" className="flex items-center gap-1.5 flex-wrap mb-4 px-0.5 text-xs">
                 {tab === "towatch" && selectedPriorityFilter !== "all" && (
@@ -2844,17 +2612,7 @@ export default function App() {
                     onClick={() => setSelectedPriorityFilter("all")}
                     className="inline-flex items-center gap-1.5 h-[28px] pl-3 pr-2 rounded-full text-[11px] font-medium bg-[var(--brand-soft)] text-[var(--brand-text)] cursor-pointer transition-colors hover:opacity-90 active:scale-95"
                   >
-                    <span>{getPriorityLabel(selectedPriorityFilter, appMode)}</span>
-                    <X className="w-3 h-3 opacity-70" />
-                  </button>
-                )}
-                {appMode === "gaming" && selectedPlayStatus !== "all" && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPlayStatus("all")}
-                    className="inline-flex items-center gap-1.5 h-[28px] pl-3 pr-2 rounded-full text-[11px] font-medium bg-[var(--brand-soft)] text-[var(--brand-text)] cursor-pointer capitalize transition-colors hover:opacity-90 active:scale-95"
-                  >
-                    <span>{selectedPlayStatus}</span>
+                    <span>{getPriorityLabel(selectedPriorityFilter)}</span>
                     <X className="w-3 h-3 opacity-70" />
                   </button>
                 )}
@@ -2894,7 +2652,6 @@ export default function App() {
                     setSelectedGenre(null);
                     setSelectedPlatform(null);
                     setSelectedPriorityFilter("all");
-                    setSelectedPlayStatus("all");
                     setSelectedFriendFilter(null);
                     setNeedsRatingOnly(false);
                     handleSetWatchedCategory("all");
@@ -2924,7 +2681,6 @@ export default function App() {
                 onUpdateWatchedDate={handleUpdateWatchedDate}
                 onOpenTvDrawer={(item) => setActiveTvDrawerMovie({ ...item, media_type: "tv" })}
                 tvProgressMap={tvProgressMap}
-                appMode={appMode}
               />
             ) : (tab === "towatch" ? displayMovies : displayWatched).length === 0 ? (
               <div
@@ -2932,21 +2688,13 @@ export default function App() {
                 className="w-full py-20 flex flex-col items-center justify-center text-center px-4"
               >
                 <div className="w-16 h-16 rounded-[22px] brand-ambient-card flex items-center justify-center mb-4 text-[var(--brand-text)]">
-                  {appMode === "gaming" ? (
-                    <Gamepad2 className="w-8 h-8" />
-                  ) : (
-                    <Film className="w-8 h-8" />
-                  )}
+                  <Film className="w-8 h-8" />
                 </div>
                 <h3 className="text-base font-semibold tracking-tight text-[var(--text)] mb-1">
                   {selectedGenre || selectedPlatform
                     ? "No matching titles found"
                     : tab === "towatch"
-                    ? appMode === "gaming"
-                      ? "Your game backlog is empty"
-                      : "Your watchlist is empty"
-                    : appMode === "gaming"
-                    ? "No played games yet"
+                    ? "Your watchlist is empty"
                     : watchedCategory === "movies"
                     ? "No watched movies yet"
                     : watchedCategory === "series"
@@ -2959,11 +2707,7 @@ export default function App() {
                   {selectedGenre || selectedPlatform
                     ? "Try adjusting or resetting your active filters."
                     : tab === "towatch"
-                    ? appMode === "gaming"
-                      ? "Search for any video game to start building your gaming backlog."
-                      : "Search for any movie or TV series to start your watchlist."
-                    : appMode === "gaming"
-                    ? "Mark a game as Played to save your rating and finish date."
+                    ? "Search for any movie or TV series to start your watchlist."
                     : "Mark a title as Watched to log your rating and date."}
                 </p>
 
@@ -2987,7 +2731,7 @@ export default function App() {
                     className="px-5 py-2.5 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs rounded-full shadow-[0_4px_14px_var(--brand-shadow)] transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4 stroke-[2.5]" />
-                    <span>{appMode === "gaming" ? "Add your first game" : "Add your first title"}</span>
+                    <span>Add your first title</span>
                   </button>
                 ) : null}
               </div>
@@ -3004,7 +2748,7 @@ export default function App() {
                     <section key={group.level} className="space-y-3">
                       <div className="flex items-baseline gap-2">
                         <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)]">
-                          {getPriorityLabel(group.level, appMode)}
+                          {getPriorityLabel(group.level)}
                         </h3>
                         <span className="text-xs font-medium text-[var(--text-3)] tabular-nums">
                           {group.items.length}
@@ -3051,7 +2795,6 @@ export default function App() {
               setIsBatchMode(false);
               setSelectedMovieIds([]);
             }}
-            appMode={appMode}
           />
         ) : (
           <div id="floating-navigation" className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-6 left-0 right-0 flex justify-center px-4 z-40 pointer-events-none">
@@ -3066,13 +2809,9 @@ export default function App() {
                     : "text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface2)]/60"
                 }`}
               >
-                {appMode === "gaming" ? (
-                  <Gamepad2 className="w-4 h-4 shrink-0" />
-                ) : (
-                  <Film className="w-4 h-4 shrink-0" />
-                )}
+                <Film className="w-4 h-4 shrink-0" />
                 <span className="truncate tabular-nums">
-                  {appMode === "gaming" ? `To Play (${movies.length})` : `To Watch (${movies.length})`}
+                  {`To Watch (${movies.length})`}
                 </span>
               </button>
 
@@ -3088,7 +2827,7 @@ export default function App() {
               >
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span className="truncate tabular-nums">
-                  {appMode === "gaming" ? `Played (${watched.length})` : `Watched (${watched.length})`}
+                  {`Watched (${watched.length})`}
                 </span>
               </button>
 
@@ -3115,9 +2854,7 @@ export default function App() {
         const isDetailInWatched = watched.find((m) => m.tmdb_id === detailMovie.tmdb_id);
         const isDetailInWatchlist = movies.find((m) => m.tmdb_id === detailMovie.tmdb_id);
         const detailFallback =
-          appMode === "gaming" || detailMovie.media_type === "game"
-            ? "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%2318231c'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%2330d158' fill-opacity='0.14'/%3E%3C/svg%3E"
-            : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%231c1c1e'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%23f5c518' fill-opacity='0.14'/%3E%3C/svg%3E";
+          "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%231c1c1e'/%3E%3Ccircle cx='150' cy='210' r='44' fill='%23f5c518' fill-opacity='0.14'/%3E%3C/svg%3E";
 
         return (
           <div
@@ -3182,243 +2919,189 @@ export default function App() {
                       }}
                     />
                     <div className="flex-1 min-w-0">
-                      {(() => {
-                        const isDetailGame = appMode === "gaming" || detailMovie.media_type === "game";
-                        return (
-                          <>
-                            <div className="flex items-center gap-1.5 mb-1.5 flex-wrap text-xs text-[var(--text-3)]">
-                              <span className={isDetailGame ? "text-[var(--brand-text)] font-medium" : "font-medium"}>
-                                {isDetailGame
-                                  ? "Video Game"
-                                  : isItemAnime(detailMovie)
-                                  ? isItemTv(detailMovie) ? "Anime Series" : "Anime Film"
-                                  : isItemTv(detailMovie)
-                                  ? "TV Series"
-                                  : "Movie"}
+                      <>
+                        <div className="flex items-center gap-1.5 mb-1.5 flex-wrap text-xs text-[var(--text-3)]">
+                          <span className="font-medium">
+                            {isItemAnime(detailMovie)
+                              ? isItemTv(detailMovie) ? "Anime Series" : "Anime Film"
+                              : isItemTv(detailMovie)
+                              ? "TV Series"
+                              : "Movie"}
+                          </span>
+                          {detailMovie.release_year && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">{detailMovie.release_year}</span>
+                            </>
+                          )}
+                          {detailExtra?.runtime && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{detailExtra.runtime}</span>
+                            </>
+                          )}
+                        </div>
+
+                        <h2 className="text-lg sm:text-2xl font-bold tracking-[-0.025em] text-[var(--text)] leading-tight">
+                          {detailMovie.title}
+                        </h2>
+
+                        <div className="flex items-center gap-2 mt-1.5 flex-wrap tabular-nums">
+                          {detailExtra?.voteAverage && detailExtra.voteAverage > 0 && (
+                            <div className="flex items-center gap-1.5">
+                              <Star className="w-4 h-4 text-[var(--brand)] fill-[var(--brand)]" />
+                              <span className="text-xs font-semibold text-[var(--brand-text)]">
+                                {detailExtra.voteAverage} / 10
                               </span>
-                              {detailMovie.release_year && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="tabular-nums">{detailMovie.release_year}</span>
-                                </>
-                              )}
-                              {detailExtra?.runtime && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{detailExtra.runtime}</span>
-                                </>
-                              )}
-                            </div>
-
-                            <h2 className="text-lg sm:text-2xl font-bold tracking-[-0.025em] text-[var(--text)] leading-tight">
-                              {detailMovie.title}
-                            </h2>
-
-                            <div className="flex items-center gap-2 mt-1.5 flex-wrap tabular-nums">
-                              {detailExtra?.voteAverage && detailExtra.voteAverage > 0 && (
-                                <div className="flex items-center gap-1.5">
-                                  <Star className="w-4 h-4 text-[var(--brand)] fill-[var(--brand)]" />
-                                  <span className="text-xs font-semibold text-[var(--brand-text)]">
-                                    {detailExtra.voteAverage} / 10
-                                  </span>
-                                  {detailExtra.voteCount && (
-                                    <span className="text-xs text-[var(--text-3)]">
-                                      ({detailExtra.voteCount.toLocaleString()} votes)
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              {isDetailGame && (detailExtra?.metacritic || detailMovie.metacritic) && (
-                                <span
-                                  className={`inline-flex items-center h-[22px] px-2.5 rounded-full text-[11px] font-semibold tabular-nums leading-none ${
-                                    (detailExtra?.metacritic || detailMovie.metacritic || 0) >= 85
-                                      ? "bg-emerald-500/[0.11] dark:bg-emerald-400/[0.13] text-emerald-700 dark:text-emerald-300"
-                                      : (detailExtra?.metacritic || detailMovie.metacritic || 0) >= 75
-                                      ? "bg-amber-500/[0.11] dark:bg-amber-400/[0.13] text-amber-800 dark:text-amber-300"
-                                      : "bg-[var(--surface2)] text-[var(--text-2)]"
-                                  }`}
-                                >
-                                  {detailExtra?.metacritic || detailMovie.metacritic} Meta
-                                </span>
-                              )}
-                              {isDetailGame && detailExtra?.esrbRating && (
-                                <span className="inline-flex items-center h-[22px] px-2.5 rounded-full text-[10.5px] font-medium bg-[var(--surface2)] text-[var(--text-2)] leading-none">
-                                  {detailExtra.esrbRating}
+                              {detailExtra.voteCount && (
+                                <span className="text-xs text-[var(--text-3)]">
+                                  ({detailExtra.voteCount.toLocaleString()} votes)
                                 </span>
                               )}
                             </div>
+                          )}
+                        </div>
 
-                            {isDetailInWatched ? (
-                              <div className="flex items-center gap-2 mt-3 flex-wrap">
-                                <div className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full bg-emerald-500/[0.13] dark:bg-emerald-400/[0.18] ring-1 ring-inset ring-emerald-600/20 dark:ring-emerald-400/25 text-emerald-700 dark:text-emerald-200 text-xs font-semibold leading-none">
-                                  <Check className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="tabular-nums">
-                                    {isDetailGame ? "Played" : "Watched"} {isDetailInWatched.rating ? `· ${isDetailInWatched.rating}★` : ""}
-                                  </span>
-                                </div>
-                                {isDetailInWatched.watched_date && (
-                                  <span className="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-full bg-[var(--surface2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08] text-[var(--text-2)] text-xs font-medium tabular-nums leading-none">
-                                    <Calendar className="w-3 h-3 text-[var(--brand-text)] shrink-0" />
-                                    <span>{formatHumanDate(isDetailInWatched.watched_date, { short: false })}</span>
-                                  </span>
-                                )}
-                                {isDetailInWatched.watched_with_name ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
-                                    className="cursor-pointer transition-transform active:scale-95"
-                                    title="Change who you watched with"
-                                  >
-                                    <WatchedTogetherBadge
-                                      name={isDetailInWatched.watched_with_name}
-                                      photo={isDetailInWatched.watched_with_photo}
-                                      size="sm"
-                                    />
-                                  </button>
-                                ) : blendPartners.length > 0 ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
-                                    className="inline-flex items-center gap-1 h-[26px] text-xs font-medium text-[var(--text-2)] bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] px-2.5 rounded-full transition-colors cursor-pointer leading-none"
-                                    title="Mark as watched together"
-                                  >
-                                    <Users className="w-3 h-3 shrink-0" />
-                                    <span>With?</span>
-                                  </button>
-                                ) : null}
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
-                                  className={`inline-flex items-center gap-1.5 h-[26px] text-xs font-semibold hover:brightness-95 px-2.5 rounded-full transition-all cursor-pointer leading-none ${
-                                    isDetailInWatched.rating
-                                      ? "text-[var(--brand-text)] bg-[var(--brand-soft)]"
-                                      : "bg-rose-500/14 text-rose-600 dark:bg-rose-400/18 dark:text-rose-400 ring-1 ring-inset ring-rose-500/25"
-                                  }`}
-                                >
-                                  {!isDetailInWatched.rating && (
-                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" aria-hidden="true" />
-                                  )}
-                                  <Edit3 className="w-3 h-3" />
-                                  <span>{isDetailInWatched.rating ? "Edit Rating" : "Add Details"}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleMoveToWatchlist(isDetailInWatched)}
-                                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-2)] bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] px-2.5 py-1 rounded-full transition-colors cursor-pointer"
-                                  title={isDetailGame ? "Move back to Backlog" : "Move back to To Watch"}
-                                >
-                                  <Bookmark className="w-3 h-3" />
-                                  <span>{isDetailGame ? "Undo Played" : "Undo Watched"}</span>
-                                </button>
-                              </div>
-                            ) : isDetailInWatchlist ? (
-                              <div className="mt-3 flex items-center gap-2 flex-wrap">
-                                {!isItemTv(detailMovie) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenWatchedModal(isDetailInWatchlist, 5)}
-                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs transition-all shadow-[0_3px_12px_var(--brand-shadow)] active:scale-95 cursor-pointer"
-                                  >
-                                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                                    <span>{isDetailGame ? "Mark as Played" : "Mark as Watched"}</span>
-                                  </button>
-                                )}
-                                <PriorityBadge
-                                  priority={isDetailInWatchlist.priority || "wanna_see"}
-                                  size="md"
-                                  interactive={true}
-                                  showDropdownArrow={true}
-                                  appMode={appMode}
-                                  onSelectPriority={(lvl) => handleUpdatePriority(isDetailInWatchlist, lvl)}
-                                  className="rounded-full"
-                                />
-                                {isDetailGame && (
-                                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--surface2)]/90">
-                                    {(
-                                      [
-                                        { id: "backlog", label: "Backlog" },
-                                        { id: "playing", label: "Playing" },
-                                        { id: "dropped", label: "Dropped" },
-                                      ] as const
-                                    ).map((st) => {
-                                      const currentSt = isDetailInWatchlist.play_status || "backlog";
-                                      const isAct = currentSt === st.id;
-                                      return (
-                                        <button
-                                          key={st.id}
-                                          type="button"
-                                          onClick={() => handleUpdateGameStatus(isDetailInWatchlist, st.id)}
-                                          className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
-                                            isAct
-                                              ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
-                                              : "text-[var(--text-3)] hover:text-[var(--text)]"
-                                          }`}
-                                        >
-                                          {st.label}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    handleDelete(isDetailInWatchlist.id);
-                                    setDetailMovie(null);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--surface2)]/70 hover:bg-rose-500/15 text-[var(--text-2)] hover:text-rose-500 text-xs font-medium transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Remove</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="mt-3 flex items-center gap-2 flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const itemAsSearch: SearchResult = {
-                                      tmdb_id: detailMovie.tmdb_id,
-                                      title: detailMovie.title,
-                                      poster_path: detailMovie.poster_path,
-                                      release_year: detailMovie.release_year,
-                                      media_type: isItemTv(detailMovie) ? "tv" : isDetailGame ? "game" : "movie",
-                                      genres: detailMovie.genres || [],
-                                      platforms: detailMovie.platforms || [],
-                                      overview: "overview" in detailMovie ? detailMovie.overview : detailExtra?.overview || "",
-                                    };
-                                    await handleToggleWatchlist(itemAsSearch);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs transition-all shadow-[0_3px_12px_var(--brand-shadow)] cursor-pointer active:scale-95"
-                                >
-                                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                                  <span>{isDetailGame ? "To Backlog" : "To Watch"}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const itemAsSearch: SearchResult = {
-                                      tmdb_id: detailMovie.tmdb_id,
-                                      title: detailMovie.title,
-                                      poster_path: detailMovie.poster_path,
-                                      release_year: detailMovie.release_year,
-                                      media_type: isItemTv(detailMovie) ? "tv" : isDetailGame ? "game" : "movie",
-                                      genres: detailMovie.genres || [],
-                                      platforms: detailMovie.platforms || [],
-                                      overview: "overview" in detailMovie ? detailMovie.overview : detailExtra?.overview || "",
-                                    };
-                                    handleToggleWatched(itemAsSearch);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--surface2)]/80 hover:bg-[var(--surface2)] text-[var(--text)] text-xs font-semibold transition-all cursor-pointer active:scale-95"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                                  <span>{isDetailGame ? "Mark Played" : "Mark Watched"}</span>
-                                </button>
-                              </div>
+                        {isDetailInWatched ? (
+                          <div className="flex items-center gap-2 mt-3 flex-wrap">
+                            <div className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full bg-emerald-500/[0.13] dark:bg-emerald-400/[0.18] ring-1 ring-inset ring-emerald-600/20 dark:ring-emerald-400/25 text-emerald-700 dark:text-emerald-200 text-xs font-semibold leading-none">
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span className="tabular-nums">
+                                Watched {isDetailInWatched.rating ? `· ${isDetailInWatched.rating}★` : ""}
+                              </span>
+                            </div>
+                            {isDetailInWatched.watched_date && (
+                              <span className="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-full bg-[var(--surface2)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08] text-[var(--text-2)] text-xs font-medium tabular-nums leading-none">
+                                <Calendar className="w-3 h-3 text-[var(--brand-text)] shrink-0" />
+                                <span>{formatHumanDate(isDetailInWatched.watched_date, { short: false })}</span>
+                              </span>
                             )}
-                          </>
-                        );
-                      })()}
+                            {isDetailInWatched.watched_with_name ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
+                                className="cursor-pointer transition-transform active:scale-95"
+                                title="Change who you watched with"
+                              >
+                                <WatchedTogetherBadge
+                                  name={isDetailInWatched.watched_with_name}
+                                  photo={isDetailInWatched.watched_with_photo}
+                                  size="sm"
+                                />
+                              </button>
+                            ) : blendPartners.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
+                                className="inline-flex items-center gap-1 h-[26px] text-xs font-medium text-[var(--text-2)] bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] px-2.5 rounded-full transition-colors cursor-pointer leading-none"
+                                title="Mark as watched together"
+                              >
+                                <Users className="w-3 h-3 shrink-0" />
+                                <span>With?</span>
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenWatchedModal(isDetailInWatched, isDetailInWatched.rating || 5)}
+                              className={`inline-flex items-center gap-1.5 h-[26px] text-xs font-semibold hover:brightness-95 px-2.5 rounded-full transition-all cursor-pointer leading-none ${
+                                isDetailInWatched.rating
+                                  ? "text-[var(--brand-text)] bg-[var(--brand-soft)]"
+                                  : "bg-rose-500/14 text-rose-600 dark:bg-rose-400/18 dark:text-rose-400 ring-1 ring-inset ring-rose-500/25"
+                              }`}
+                            >
+                              {!isDetailInWatched.rating && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" aria-hidden="true" />
+                              )}
+                              <Edit3 className="w-3 h-3" />
+                              <span>{isDetailInWatched.rating ? "Edit Rating" : "Add Details"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMoveToWatchlist(isDetailInWatched)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-2)] bg-[var(--surface2)]/70 hover:bg-[var(--surface2)] px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                              title="Move back to To Watch"
+                            >
+                              <Bookmark className="w-3 h-3" />
+                              <span>Undo Watched</span>
+                            </button>
+                          </div>
+                        ) : isDetailInWatchlist ? (
+                          <div className="mt-3 flex items-center gap-2 flex-wrap">
+                            {!isItemTv(detailMovie) && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenWatchedModal(isDetailInWatchlist, 5)}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs transition-all shadow-[0_3px_12px_var(--brand-shadow)] active:scale-95 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                                <span>Mark as Watched</span>
+                              </button>
+                            )}
+                            <PriorityBadge
+                              priority={isDetailInWatchlist.priority || "wanna_see"}
+                              size="md"
+                              interactive={true}
+                              showDropdownArrow={true}
+                              onSelectPriority={(lvl) => handleUpdatePriority(isDetailInWatchlist, lvl)}
+                              className="rounded-full"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleDelete(isDetailInWatchlist.id);
+                                setDetailMovie(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--surface2)]/70 hover:bg-rose-500/15 text-[var(--text-2)] hover:text-rose-500 text-xs font-medium transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="mt-3 flex items-center gap-2 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const itemAsSearch: SearchResult = {
+                                  tmdb_id: detailMovie.tmdb_id,
+                                  title: detailMovie.title,
+                                  poster_path: detailMovie.poster_path,
+                                  release_year: detailMovie.release_year,
+                                  media_type: isItemTv(detailMovie) ? "tv" : "movie",
+                                  genres: detailMovie.genres || [],
+                                  platforms: detailMovie.platforms || [],
+                                  overview: "overview" in detailMovie ? detailMovie.overview : detailExtra?.overview || "",
+                                };
+                                await handleToggleWatchlist(itemAsSearch);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-xs transition-all shadow-[0_3px_12px_var(--brand-shadow)] cursor-pointer active:scale-95"
+                            >
+                              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                              <span>To Watch</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const itemAsSearch: SearchResult = {
+                                  tmdb_id: detailMovie.tmdb_id,
+                                  title: detailMovie.title,
+                                  poster_path: detailMovie.poster_path,
+                                  release_year: detailMovie.release_year,
+                                  media_type: isItemTv(detailMovie) ? "tv" : "movie",
+                                  genres: detailMovie.genres || [],
+                                  platforms: detailMovie.platforms || [],
+                                  overview: "overview" in detailMovie ? detailMovie.overview : detailExtra?.overview || "",
+                                };
+                                handleToggleWatched(itemAsSearch);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--surface2)]/80 hover:bg-[var(--surface2)] text-[var(--text)] text-xs font-semibold transition-all cursor-pointer active:scale-95"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              <span>Mark Watched</span>
+                            </button>
+                          </div>
+                        )}
+                      </>
 
                       {isItemTv(detailMovie) && (
                         <button
@@ -3467,7 +3150,7 @@ export default function App() {
                         {detailExtra.director && (
                           <div>
                             <h4 className="text-xs font-semibold text-[var(--text-3)] mb-1">
-                              {appMode === "gaming" || detailMovie.media_type === "game" ? "Developer" : "Director / Creator"}
+                              Director / Creator
                             </h4>
                             <p className="text-sm text-[var(--text)] font-medium">{detailExtra.director}</p>
                           </div>
@@ -3476,7 +3159,7 @@ export default function App() {
                         {detailExtra.cast && detailExtra.cast.length > 0 && (
                           <div>
                             <h4 className="text-xs font-semibold text-[var(--text-3)] mb-1">
-                              {appMode === "gaming" || detailMovie.media_type === "game" ? "Platforms" : "Cast"}
+                              Cast
                             </h4>
                             <p className="text-sm text-[var(--text-2)] leading-relaxed">
                               {detailExtra.cast.join(" · ")}
@@ -3500,54 +3183,14 @@ export default function App() {
                     {detailMovie.platforms && detailMovie.platforms.length > 0 && (
                       <div className="pt-1">
                         <h4 className="text-xs font-semibold text-[var(--brand-text)] mb-2 flex items-center gap-1.5">
-                          {appMode === "gaming" || detailMovie.media_type === "game" ? (
-                            <Gamepad2 className="w-3.5 h-3.5" />
-                          ) : (
-                            <Tv className="w-3.5 h-3.5" />
-                          )}
-                          <span>
-                            {appMode === "gaming" || detailMovie.media_type === "game"
-                              ? "Available On"
-                              : "Available to Stream On"}
-                          </span>
+                          <Tv className="w-3.5 h-3.5" />
+                          <span>Available to Stream On</span>
                         </h4>
                         <div className="flex flex-wrap gap-2">
                           {detailMovie.platforms.map((p) => (
                             <OttBadge key={p} platform={p} size="md" />
                           ))}
                         </div>
-                      </div>
-                    )}
-
-                    {(appMode === "gaming" || detailMovie.media_type === "game") && detailExtra?.stores && detailExtra.stores.length > 0 && (
-                      <div className="pt-1">
-                        <h4 className="text-xs font-semibold text-[var(--text-3)] mb-2">
-                          Stores
-                        </h4>
-                        <div className="flex flex-wrap gap-1.5">
-                          {detailExtra.stores.slice(0, 6).map((store) => (
-                            <span
-                              key={store}
-                              className="inline-flex items-center h-[28px] px-3 rounded-full text-xs font-medium bg-[var(--surface)] shadow-[var(--shadow-xs)] text-[var(--text-2)]"
-                            >
-                              {store}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {(appMode === "gaming" || detailMovie.media_type === "game") && detailExtra?.website && (
-                      <div className="pt-1">
-                        <a
-                          href={detailExtra.website}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center gap-2 h-[42px] px-4 rounded-full bg-[var(--brand-soft)] hover:brightness-95 text-[var(--brand-text)] text-xs font-semibold transition-all w-full"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                          <span>Visit Official Game Website</span>
-                        </a>
                       </div>
                     )}
 
@@ -3656,7 +3299,6 @@ export default function App() {
         isOpen={showFilters}
         onClose={() => setShowFilters(false)}
         tab={tab}
-        appMode={appMode}
         selectedPriorityFilter={selectedPriorityFilter}
         onSelectPriority={(p) => setSelectedPriorityFilter(p)}
         priorityCounts={priorityCounts}
@@ -3675,21 +3317,16 @@ export default function App() {
         allGenres={allGenres}
         selectedGenre={selectedGenre}
         onSelectGenre={(genre) => setSelectedGenre(genre)}
-        selectedPlayStatus={selectedPlayStatus}
-        onSelectPlayStatus={(st) => setSelectedPlayStatus(st)}
-        playStatusCounts={playStatusCounts}
         onResetFilters={() => {
           setSelectedGenre(null);
           setSelectedPlatform(null);
           setSelectedPriorityFilter("all");
-          setSelectedPlayStatus("all");
           handleSetWatchedCategory("all");
         }}
         hasActiveFilters={Boolean(
           selectedGenre ||
             selectedPlatform ||
             (tab === "towatch" && selectedPriorityFilter !== "all") ||
-            (appMode === "gaming" && selectedPlayStatus !== "all") ||
             (tab === "watched" && watchedCategory !== "all")
         )}
       />
@@ -3701,12 +3338,12 @@ export default function App() {
           type="button"
           onClick={() => setIsSearchDrawerOpen(true)}
           className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 sm:bottom-6 sm:right-6 md:right-8 z-40 flex items-center justify-center gap-2 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] w-[52px] h-[52px] sm:w-auto sm:h-12 sm:px-5 rounded-full shadow-[0_8px_28px_var(--brand-shadow)] font-semibold text-sm tracking-tight cursor-pointer transition-all duration-200 hover:scale-[1.04] active:scale-95 group"
-          title={appMode === "gaming" ? "Search & Add Games" : "Search & Add to Bucklist"}
-          aria-label={appMode === "gaming" ? "Add Game" : "Add Movie or Series"}
+          title="Search & Add to Bucklist"
+          aria-label="Add Movie or Series"
         >
           <Plus className="w-5 h-5 stroke-[2.5] group-hover:rotate-90 transition-transform duration-200 shrink-0" />
           <span className="font-semibold text-xs sm:text-sm hidden sm:inline whitespace-nowrap">
-            {appMode === "gaming" ? "Add Game" : "Add Title"}
+            Add Title
           </span>
         </button>
       )}
@@ -3716,7 +3353,6 @@ export default function App() {
         isOpen={Boolean(priorityModalMovie)}
         movie={priorityModalMovie}
         initialPriority={priorityModalInitial}
-        appMode={appMode}
         onClose={() => setPriorityModalMovie(null)}
         onSelectPriority={handleSelectPriorityAndAdd}
       />
@@ -3725,7 +3361,6 @@ export default function App() {
       <SearchAddDrawer
         isOpen={isSearchDrawerOpen}
         onClose={() => setIsSearchDrawerOpen(false)}
-        appMode={appMode}
         onToggleWatchlist={handleToggleWatchlist}
         onToggleWatched={handleToggleWatched}
         onAddToWatchlist={handleAddToWatchlist}
@@ -3742,7 +3377,6 @@ export default function App() {
       <UniversalSearchDrawer
         isOpen={isUniversalSearchOpen}
         onClose={() => setIsUniversalSearchOpen(false)}
-        appMode={appMode}
         movies={movies}
         watched={watched}
         existingWatchlistIds={existingWatchlistIds}
@@ -3754,7 +3388,7 @@ export default function App() {
         onToggleWatched={handleAddToWatched}
       />
 
-      {/* Rate & Mark Watched / Played Sheet */}
+      {/* Rate & Mark Watched Sheet */}
       {watchedModalMovie && (
         <div
           id="mark-watched-modal-backdrop"
@@ -3774,8 +3408,6 @@ export default function App() {
               <h3 className="text-lg font-bold tracking-[-0.02em] text-[var(--text)]">
                 {watchedModalMovie.watched
                   ? "Edit Your Rating"
-                  : appMode === "gaming"
-                  ? "Rate & Mark Played"
                   : "Rate & Mark Watched"}
               </h3>
               <p className="text-sm text-[var(--text-3)] mt-1 mb-3 truncate">
@@ -3824,13 +3456,11 @@ export default function App() {
               <DatePickerPopover
                 value={userWatchedDate}
                 onChange={setUserWatchedDate}
-                appMode={appMode}
               />
               <WatchVenuePopover
                 venue={userWatchedVenue}
                 platform={userWatchedPlatform}
                 moviePlatforms={watchedModalMovie.platforms}
-                appMode={appMode}
                 onChange={(v, p) => {
                   setUserWatchedVenue(v);
                   setUserWatchedPlatform(p);
@@ -3841,7 +3471,7 @@ export default function App() {
             {blendPartners.length > 0 && (
               <div className="mb-5 flex flex-col items-center gap-2">
                 <span className="text-[11.5px] font-medium text-[var(--text-3)]">
-                  {appMode === "gaming" ? "Played with" : "Watched with"}
+                  Watched with
                 </span>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   <button
@@ -3895,52 +3525,6 @@ export default function App() {
                     );
                   })}
                 </div>
-              </div>
-            )}
-
-            {(appMode === "gaming" || watchedModalMovie.media_type === "game") && (
-              <div className="mb-6 flex flex-col items-center gap-3">
-                <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-[var(--surface2)]/90">
-                  {(
-                    [
-                      { id: "beaten", label: "Beaten" },
-                      { id: "dropped", label: "Dropped" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setUserPlayStatus(opt.id)}
-                      className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                        userPlayStatus === opt.id
-                          ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
-                          : "text-[var(--text-3)] hover:text-[var(--text)]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-2)]">
-                  <span className="font-medium">Hours played</span>
-                  <input
-                    id="game-hours-played-input"
-                    type="number"
-                    min="0"
-                    max="9999"
-                    step="0.5"
-                    inputMode="decimal"
-                    placeholder={
-                      watchedModalMovie.playtime_hours
-                        ? `~${watchedModalMovie.playtime_hours}`
-                        : "e.g. 25"
-                    }
-                    value={userHoursPlayed}
-                    onChange={(e) => setUserHoursPlayed(e.target.value)}
-                    className="w-24 h-8 px-3 rounded-full bg-[var(--surface)] shadow-[var(--shadow-xs)] text-[var(--text)] text-xs font-semibold text-center tabular-nums outline-none focus:ring-2 focus:ring-[var(--brand)]"
-                  />
-                  <span className="text-[var(--text-3)]">hrs</span>
-                </label>
               </div>
             )}
 

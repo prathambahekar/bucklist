@@ -105,8 +105,21 @@ export async function loginWithGoogle(): Promise<User | null> {
   try {
     const res = await signInWithPopup(auth, googleProvider);
     return res.user;
-  } catch (err) {
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || "";
     console.error("[Firebase Auth] Google Sign-In failed:", err);
+    if (code === "auth/popup-blocked") {
+      throw new Error("Sign-in popup was blocked by your browser. Please allow popups for this site and try again.");
+    }
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      throw new Error("Sign-in window was closed before completing.");
+    }
+    if (code === "auth/network-request-failed") {
+      throw new Error("Network error while signing in. Check your internet connection and try again.");
+    }
+    if (code === "auth/unauthorized-domain") {
+      throw new Error("This domain is not authorized for Google Sign-In in Firebase Auth settings.");
+    }
     throw err;
   }
 }

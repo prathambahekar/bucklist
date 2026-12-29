@@ -58,7 +58,7 @@ function sanitizeStringList(val: unknown, maxItems: number): string[] {
 }
 
 function sanitizePickId(mediaType: string, tmdbId: number): string {
-  const safeType = ["movie", "tv", "game", "anime"].includes(mediaType) ? mediaType : "movie";
+  const safeType = ["movie", "tv", "anime"].includes(mediaType) ? mediaType : "movie";
   const safeNum = Number.isFinite(tmdbId) ? Math.abs(Math.trunc(tmdbId)) : 0;
   const id = `pick_${safeType}_${safeNum}`;
   return ID_SAFE_REGEX.test(id) ? id.slice(0, 128) : `pick_${Date.now()}`;
@@ -127,7 +127,7 @@ export function buildSnapshotPayload(
     }
     if (toWatchItems.length >= MAX_SNAPSHOT_ITEMS) continue;
     const mediaType: BlendSnapshotItem["media_type"] =
-      item.media_type === "tv" || item.media_type === "game" || item.media_type === "anime"
+      item.media_type === "tv" || item.media_type === "anime"
         ? item.media_type
         : "movie";
     toWatchItems.push({
@@ -351,7 +351,7 @@ export async function addBlendPick(
   note?: string
 ): Promise<void> {
   const mediaType: BlendPick["media_type"] =
-    item.media_type === "tv" || item.media_type === "game" || item.media_type === "anime"
+    item.media_type === "tv" || item.media_type === "anime"
       ? item.media_type
       : "movie";
   const pickId = sanitizePickId(mediaType, item.tmdb_id);

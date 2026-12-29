@@ -1,5 +1,3 @@
-export type AppMode = "cinema" | "gaming";
-
 export type PriorityLevel = "must_watch" | "very_interested" | "wanna_see" | "maybe_later";
 
 export interface PriorityConfig {
@@ -91,41 +89,15 @@ export function getPriorityConfig(priority?: PriorityLevel | string | null): Pri
   return PRIORITY_CONFIGS[norm] || PRIORITY_CONFIGS.wanna_see;
 }
 
-export function getPriorityLabel(priority?: PriorityLevel | string | null, mode: AppMode = "cinema"): string {
+export function getPriorityLabel(priority?: PriorityLevel | string | null): string {
   const norm = normalizePriority(priority);
-  if (mode === "gaming") {
-    switch (norm) {
-      case "must_watch":
-        return "Must Play";
-      case "very_interested":
-        return "Very Interested";
-      case "wanna_see":
-        return "Wanna Play";
-      case "maybe_later":
-        return "Maybe Later";
-    }
-  }
   return PRIORITY_CONFIGS[norm]?.label || "Wanna See";
 }
 
-export function getPriorityDescription(priority?: PriorityLevel | string | null, mode: AppMode = "cinema"): string {
+export function getPriorityDescription(priority?: PriorityLevel | string | null): string {
   const norm = normalizePriority(priority);
-  if (mode === "gaming") {
-    switch (norm) {
-      case "must_watch":
-        return "Highest priority • Play next";
-      case "very_interested":
-        return "High priority • Hyped to play";
-      case "wanna_see":
-        return "Standard backlog item";
-      case "maybe_later":
-        return "Low priority • When on sale / mood";
-    }
-  }
   return PRIORITY_CONFIGS[norm]?.description || "Standard watchlist item";
 }
-
-export type GamePlayStatus = "backlog" | "playing" | "beaten" | "dropped";
 
 export interface WatchlistMovie {
   id: string;
@@ -133,7 +105,7 @@ export interface WatchlistMovie {
   title: string;
   poster_path: string | null;
   release_year: string | null;
-  media_type?: "movie" | "tv" | "game" | "anime";
+  media_type?: "movie" | "tv" | "anime";
   genres: string[];
   platforms: string[];
   priority?: PriorityLevel;
@@ -145,10 +117,6 @@ export interface WatchlistMovie {
   watched_with_photo?: string | null;
   rating: number | null;
   created_at: string;
-  metacritic?: number | null;
-  play_status?: GamePlayStatus;
-  hours_played?: number | null;
-  playtime_hours?: number | null;
 }
 
 export interface SearchResult {
@@ -156,13 +124,11 @@ export interface SearchResult {
   title: string;
   poster_path: string | null;
   release_year: string | null;
-  media_type?: "movie" | "tv" | "game" | "anime";
+  media_type?: "movie" | "tv" | "anime";
   overview: string | null;
   genres: string[];
   platforms: string[];
-  metacritic?: number | null;
   rating?: number | null;
-  playtime_hours?: number | null;
 }
 
 export interface MovieDetailExtra {
@@ -175,12 +141,6 @@ export interface MovieDetailExtra {
   director?: string;
   trailerKey?: string;
   backdropPath?: string;
-  metacritic?: number | null;
-  esrbRating?: string | null;
-  publishers?: string | null;
-  website?: string | null;
-  stores?: string[];
-  playtimeHours?: number | null;
 }
 
 export interface TvEpisode {
@@ -247,7 +207,7 @@ export interface BlendSnapshotItem {
   title: string;
   poster_path: string | null;
   release_year: string | null;
-  media_type: "movie" | "tv" | "game" | "anime";
+  media_type: "movie" | "tv" | "anime";
   priority: PriorityLevel;
   genres: string[];
   platforms: string[];
@@ -269,7 +229,7 @@ export interface BlendPick {
   title: string;
   poster_path: string | null;
   release_year: string | null;
-  media_type: "movie" | "tv" | "game" | "anime";
+  media_type: "movie" | "tv" | "anime";
   genres: string[];
   platforms: string[];
   addedByUid: string;
@@ -297,8 +257,6 @@ export interface BucklistBackupData {
   appName?: string;
   exportedAt: string;
   watchlist: WatchlistMovie[];
-  gamesWatchlist?: WatchlistMovie[];
-  appMode?: AppMode;
   collections?: MovieCollection[];
   tvProgress?: Record<
     number,

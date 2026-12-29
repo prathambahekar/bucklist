@@ -20,8 +20,6 @@ import {
 import {
   getLocalWatchlist,
   saveLocalWatchlist,
-  getLocalGamesWatchlist,
-  saveLocalGamesWatchlist,
   getLocalTvProgress,
   saveLocalTvProgress,
   isInvalidWatchlistItem,
@@ -29,25 +27,19 @@ import {
 } from "./storage";
 import { getLocalCollections, saveLocalCollections } from "./collections";
 import { getStoredTheme, saveStoredTheme, applyTheme, type AppTheme } from "./theme";
-import type { WatchlistMovie, MovieCollection, GamePlayStatus, PriorityLevel } from "../types";
+import type { WatchlistMovie, MovieCollection, PriorityLevel } from "../types";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "error" | "offline";
 
 const QUERY_LIMIT = 500;
 const BATCH_CHUNK_SIZE = 350;
 const ID_SAFE_REGEX = /^[a-zA-Z0-9_-]+$/;
-const VALID_MEDIA_TYPES = new Set(["movie", "tv", "game", "anime"]);
+const VALID_MEDIA_TYPES = new Set(["movie", "tv", "anime"]);
 const VALID_PRIORITIES = new Set<PriorityLevel>([
   "must_watch",
   "very_interested",
   "wanna_see",
   "maybe_later",
-]);
-const VALID_PLAY_STATUSES = new Set<GamePlayStatus>([
-  "backlog",
-  "playing",
-  "beaten",
-  "dropped",
 ]);
 
 function sanitizeId(raw: string, fallbackPrefix = "item"): string {
@@ -90,11 +82,6 @@ function buildWatchlistPayload(item: WatchlistMovie, userId: string): Record<str
   const priority = item.priority && VALID_PRIORITIES.has(item.priority)
     ? item.priority
     : "wanna_see";
-  const playStatus =
-    item.play_status && VALID_PLAY_STATUSES.has(item.play_status)
-      ? item.play_status
-      : null;
-
   return {
     id: safeId,
     userId,
@@ -114,10 +101,6 @@ function buildWatchlistPayload(item: WatchlistMovie, userId: string): Record<str
     watched_with_photo: clampNullableString(item.watched_with_photo, 2048),
     rating: clampNullableNumber(item.rating, 0, 5),
     created_at: clampString(item.created_at || new Date().toISOString(), 64),
-    metacritic: clampNullableNumber(item.metacritic, 0, 100),
-    play_status: playStatus,
-    hours_played: clampNullableNumber(item.hours_played, 0, 100000),
-    playtime_hours: clampNullableNumber(item.playtime_hours, 0, 100000),
     updatedAt: serverTimestamp(),
   };
 }
@@ -263,7 +246,6 @@ function stripServerFields<T extends Record<string, unknown>>(data: T): T {
  */
 export async function pullFromCloud(user: User): Promise<{
   cinema: WatchlistMovie[];
-  games: WatchlistMovie[];
   tvProgress: TvProgressMap;
   collections: MovieCollection[];
   theme: AppTheme;
@@ -284,7 +266,7 @@ export async function pullFromCloud(user: User): Promise<{
     const snap = await getDocs(q);
     snap.forEach((docSnap) => {
       const raw = docSnap.data();
-      if (!isInvalidWatchlistItem(raw)) {
+      if (!isInvalidWatchlistItem(raw) && raw.media_type !== "game") {
         cloudWatchlist.push(stripServerFields(raw) as unknown as WatchlistMovie);
       }
     });
@@ -331,17 +313,12 @@ export async function pullFromCloud(user: User): Promise<{
     handleFirestoreError(err, OperationType.LIST, `users/${userId}/collections`);
   }
 
-  const cinema = cloudWatchlist.filter((m) => m.media_type !== "game");
-  const games = cloudWatchlist.filter((m) => m.media_type === "game");
-
-  saveLocalWatchlist(cinema);
-  saveLocalGamesWatchlist(games);
+  saveLocalWatchlist(cloudWatchlist);
   saveLocalTvProgress(cloudTvProgress);
   saveLocalCollections(cloudCollections);
 
   return {
-    cinema,
-    games,
+    cinema: cloudWatchlist,
     tvProgress: cloudTvProgress,
     collections: cloudCollections,
     theme,
@@ -350,14 +327,14 @@ export async function pullFromCloud(user: User): Promise<{
 }
 
 /**
- * Pushes all local Cinema, Gaming, TV progress, Collections, and theme data to Firestore.
+ * Pushes all local watchlist, TV progress, Collections, and theme data to Firestore.
  */
 export async function pushToCloud(user: User): Promise<number> {
   const userId = user.uid;
   await ensureUserProfile(user, getStoredTheme());
   await syncThemeToCloud(userId, getStoredTheme());
 
-  const allItems = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
+  const allItems = getLocalWatchlist();
   const tvMap = getLocalTvProgress();
   const colls = getLocalCollections();
 
@@ -402,7 +379,6 @@ export async function pushToCloud(user: User): Promise<number> {
  */
 export async function syncUserDataOnLogin(user: User): Promise<{
   mergedWatchlist: WatchlistMovie[];
-  mergedGames: WatchlistMovie[];
   mergedTvProgress: TvProgressMap;
   mergedCollections: MovieCollection[];
   syncedTheme: AppTheme;
@@ -422,7 +398,7 @@ export async function syncUserDataOnLogin(user: User): Promise<{
     const snap = await getDocs(q);
     snap.forEach((docSnap) => {
       const raw = docSnap.data();
-      if (!isInvalidWatchlistItem(raw)) {
+      if (!isInvalidWatchlistItem(raw) && raw.media_type !== "game") {
         cloudWatchlist.push(stripServerFields(raw) as unknown as WatchlistMovie);
       }
     });
@@ -469,7 +445,7 @@ export async function syncUserDataOnLogin(user: User): Promise<{
     handleFirestoreError(err, OperationType.LIST, `users/${userId}/collections`);
   }
 
-  const localAll = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
+  const localAll = getLocalWatchlist();
   const localTv = getLocalTvProgress();
   const localColls = getLocalCollections();
 
@@ -498,9 +474,7 @@ export async function syncUserDataOnLogin(user: User): Promise<{
     }
   }
 
-  const allMerged = Array.from(mergedMap.values());
-  const mergedCinema = allMerged.filter((m) => m.media_type !== "game");
-  const mergedGames = allMerged.filter((m) => m.media_type === "game");
+  const mergedCinema = Array.from(mergedMap.values());
 
   const mergedTv: TvProgressMap = { ...cloudTvProgress };
   const tvToPush: { tmdbId: number; data: any }[] = [];
@@ -540,7 +514,6 @@ export async function syncUserDataOnLogin(user: User): Promise<{
   const mergedColls = Array.from(collMap.values());
 
   saveLocalWatchlist(mergedCinema);
-  saveLocalGamesWatchlist(mergedGames);
   saveLocalTvProgress(mergedTv);
   saveLocalCollections(mergedColls);
 
@@ -569,7 +542,6 @@ export async function syncUserDataOnLogin(user: User): Promise<{
 
   return {
     mergedWatchlist: mergedCinema,
-    mergedGames,
     mergedTvProgress: mergedTv,
     mergedCollections: mergedColls,
     syncedTheme,
@@ -748,7 +720,7 @@ export function subscribeToUserTvProgress(
 }
 
 export async function syncEntireLocalWatchlistToCloud(userId: string): Promise<number> {
-  const all = [...getLocalWatchlist(), ...getLocalGamesWatchlist()];
+  const all = getLocalWatchlist();
   const tvMap = getLocalTvProgress();
   const colls = getLocalCollections();
   const ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[] = [];

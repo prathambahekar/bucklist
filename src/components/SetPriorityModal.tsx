@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
-import { X, Flame, Star, Film, Coffee, Check, BookmarkPlus, Gamepad2 } from "lucide-react";
-import type { AppMode, PriorityLevel, SearchResult, WatchlistMovie } from "../types";
+import { X, Flame, Star, Film, Coffee, Check, BookmarkPlus } from "lucide-react";
+import type { PriorityLevel, SearchResult, WatchlistMovie } from "../types";
 import { PRIORITY_ORDER, PRIORITY_CONFIGS, getPriorityLabel, getPriorityDescription } from "../types";
 import { getPosterUrl } from "../lib/api";
 
@@ -10,7 +10,6 @@ interface SetPriorityModalProps {
   onClose: () => void;
   onSelectPriority: (priority: PriorityLevel, movie: SearchResult | WatchlistMovie) => void;
   initialPriority?: PriorityLevel;
-  appMode?: AppMode;
 }
 
 const PRIORITY_ICONS: Record<PriorityLevel, React.ReactNode> = {
@@ -26,9 +25,7 @@ export const SetPriorityModal: React.FC<SetPriorityModalProps> = ({
   onClose,
   onSelectPriority,
   initialPriority = "wanna_see",
-  appMode = "cinema",
 }) => {
-  const isGaming = appMode === "gaming" || (movie && "media_type" in movie && movie.media_type === "game");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -69,11 +66,11 @@ export const SetPriorityModal: React.FC<SetPriorityModalProps> = ({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-2xl bg-[var(--brand-soft)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
-                {isGaming ? <Gamepad2 className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
+                <BookmarkPlus className="w-4 h-4" />
               </div>
               <div>
                 <h3 className="text-base font-bold tracking-[-0.02em] text-[var(--text)]">
-                  {isGaming ? "Add to Backlog" : "Add to Watchlist"}
+                  Add to Watchlist
                 </h3>
                 <p className="text-xs text-[var(--text-3)]">
                   Choose a priority level
@@ -104,7 +101,7 @@ export const SetPriorityModal: React.FC<SetPriorityModalProps> = ({
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-[var(--text-3)]">
-                  {isGaming ? <Gamepad2 className="w-5 h-5" /> : <Film className="w-5 h-5" />}
+                  <Film className="w-5 h-5" />
                 </div>
               )}
             </div>
@@ -129,8 +126,8 @@ export const SetPriorityModal: React.FC<SetPriorityModalProps> = ({
             {PRIORITY_ORDER.map((lvl) => {
               const cfg = PRIORITY_CONFIGS[lvl];
               const isSelected = initialPriority === lvl;
-              const dynamicLabel = getPriorityLabel(lvl, isGaming ? "gaming" : "cinema");
-              const dynamicDesc = getPriorityDescription(lvl, isGaming ? "gaming" : "cinema");
+              const dynamicLabel = getPriorityLabel(lvl);
+              const dynamicDesc = getPriorityDescription(lvl);
 
               return (
                 <button
@@ -150,11 +147,7 @@ export const SetPriorityModal: React.FC<SetPriorityModalProps> = ({
                         isSelected ? "bg-[var(--surface)] shadow-[var(--shadow-xs)]" : cfg.badgeBg
                       }`}
                     >
-                      {lvl === "wanna_see" && isGaming ? (
-                        <Gamepad2 className="w-4 h-4 text-[var(--text-2)]" />
-                      ) : (
-                        PRIORITY_ICONS[lvl]
-                      )}
+                      {PRIORITY_ICONS[lvl]}
                     </div>
 
                     <div className="flex flex-col min-w-0">

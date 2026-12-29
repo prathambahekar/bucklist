@@ -49,8 +49,3 @@ export function applyTheme(theme: AppTheme): void {
     root.classList.remove("dark");
   }
 }
-
-export function applyAppMode(mode: "cinema" | "gaming"): void {
-  if (typeof document === "undefined") return;
-  document.documentElement.setAttribute("data-app-mode", mode);
-}

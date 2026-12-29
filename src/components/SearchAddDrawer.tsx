@@ -10,15 +10,9 @@ import {
   Sparkles,
   Flame,
   CheckCircle2,
-  Gamepad2,
-  Trophy,
-  Swords,
-  Shield,
-  Layers,
 } from "lucide-react";
-import type { SearchResult, AppMode } from "../types";
+import type { SearchResult } from "../types";
 import { searchMovies, fetchCategorySuggestions, getPosterUrl } from "../lib/api";
-import { searchGames, fetchGameCategorySuggestions } from "../lib/rawgApi";
 import { OttBadge } from "./OttBadge";
 
 interface SearchAddDrawerProps {
@@ -32,7 +26,6 @@ interface SearchAddDrawerProps {
   existingWatchedIds: Set<number>;
   addingId: number | null;
   onSelectMovie?: (item: SearchResult) => void;
-  appMode?: AppMode;
 }
 
 function isAnimeItem(item: SearchResult): boolean {
@@ -48,12 +41,6 @@ const FALLBACK_CINEMA_POSTER =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="#e5e5ea"/><circle cx="100" cy="135" r="28" fill="none" stroke="#8e8e93" stroke-width="4"/><polygon points="93,122 117,135 93,148" fill="#8e8e93"/><text x="100" y="195" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="14" font-weight="600" fill="#6e6e73">No Poster</text></svg>`
   );
 
-const FALLBACK_GAME_POSTER =
-  "data:image/svg+xml;charset=utf-8," +
-  encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="#e5e5ea"/><rect x="64" y="118" width="72" height="44" rx="16" fill="none" stroke="#8e8e93" stroke-width="4"/><circle cx="84" cy="140" r="5" fill="#8e8e93"/><circle cx="116" cy="134" r="3" fill="#8e8e93"/><circle cx="122" cy="146" r="3" fill="#8e8e93"/><text x="100" y="195" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="14" font-weight="600" fill="#6e6e73">No Cover</text></svg>`
-  );
-
 export function SearchAddDrawer({
   isOpen,
   onClose,
@@ -65,7 +52,6 @@ export function SearchAddDrawer({
   existingWatchedIds,
   addingId,
   onSelectMovie,
-  appMode = "cinema",
 }: SearchAddDrawerProps) {
   const handleWatchlistAction = onToggleWatchlist || onAddToWatchlist;
   const handleWatchedAction = onToggleWatched || onAddToWatched;
@@ -80,14 +66,6 @@ export function SearchAddDrawer({
   const [fetchError, setFetchError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
-
-  const isGaming = appMode === "gaming";
-
-  useEffect(() => {
-    setActiveCategory("all");
-    setSearchResults([]);
-    setQuery("");
-  }, [appMode]);
 
   useEffect(() => {
     if (isOpen) {
@@ -113,18 +91,13 @@ export function SearchAddDrawer({
     setSuggestionsLoading(true);
     setFetchError(null);
 
-    const promise = isGaming
-      ? fetchGameCategorySuggestions(cat as any)
-      : fetchCategorySuggestions(cat as any);
-
-    promise
+    fetchCategorySuggestions(cat as "all" | "movie" | "tv" | "anime")
       .then((res) => {
-        const cacheKey = `${appMode}_${cat}`;
-        setCategorySuggestions((prev) => ({ ...prev, [cacheKey]: res }));
+        setCategorySuggestions((prev) => ({ ...prev, [cat]: res }));
       })
       .catch((err) => {
         console.warn("Category suggestions fetch failed:", err);
-        setFetchError(`Unable to load trending ${isGaming ? "games" : "titles"}. Tap retry to reload.`);
+        setFetchError("Unable to load trending titles. Tap retry to reload.");
       })
       .finally(() => setSuggestionsLoading(false));
   };
@@ -133,11 +106,10 @@ export function SearchAddDrawer({
     if (!isOpen) return;
     if (query.trim().length >= 2) return;
 
-    const cacheKey = `${appMode}_${activeCategory}`;
-    if (!categorySuggestions[cacheKey]) {
+    if (!categorySuggestions[activeCategory]) {
       loadSuggestions(activeCategory);
     }
-  }, [isOpen, activeCategory, query, categorySuggestions, appMode]);
+  }, [isOpen, activeCategory, query, categorySuggestions]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -163,9 +135,7 @@ export function SearchAddDrawer({
     const curId = ++requestIdRef.current;
     const timer = setTimeout(async () => {
       try {
-        const res = isGaming
-          ? await searchGames(trimmed)
-          : await searchMovies(trimmed);
+        const res = await searchMovies(trimmed);
 
         if (curId === requestIdRef.current) {
           setSearchResults(res);
@@ -184,33 +154,14 @@ export function SearchAddDrawer({
     }, 280);
 
     return () => clearTimeout(timer);
-  }, [query, isGaming]);
+  }, [query]);
 
   const isSearching = query.trim().length >= 2;
-  const currentSuggestions = categorySuggestions[`${appMode}_${activeCategory}`] || [];
+  const currentSuggestions = categorySuggestions[activeCategory] || [];
 
   const filteredList = useMemo(() => {
     if (!isSearching) return currentSuggestions;
     if (activeCategory === "all") return searchResults;
-
-    if (isGaming) {
-      if (activeCategory === "top") {
-        return [...searchResults].sort((a, b) => (b.metacritic || 0) - (a.metacritic || 0));
-      }
-      if (activeCategory === "rpg") {
-        return searchResults.filter((item) => (item.genres || []).some((g) => g.toLowerCase().includes("rpg") || g.toLowerCase().includes("role")));
-      }
-      if (activeCategory === "action") {
-        return searchResults.filter((item) => (item.genres || []).some((g) => g.toLowerCase().includes("action") || g.toLowerCase().includes("shooter")));
-      }
-      if (activeCategory === "indie") {
-        return searchResults.filter((item) => (item.genres || []).some((g) => g.toLowerCase().includes("indie")));
-      }
-      if (activeCategory === "strategy") {
-        return searchResults.filter((item) => (item.genres || []).some((g) => g.toLowerCase().includes("strat") || g.toLowerCase().includes("puzzle")));
-      }
-      return searchResults;
-    }
 
     if (activeCategory === "anime") {
       return searchResults.filter((item) => isAnimeItem(item));
@@ -222,7 +173,7 @@ export function SearchAddDrawer({
       return searchResults.filter((item) => item.media_type === "movie" && !isAnimeItem(item));
     }
     return searchResults;
-  }, [isSearching, currentSuggestions, searchResults, activeCategory, isGaming]);
+  }, [isSearching, currentSuggestions, searchResults, activeCategory]);
 
   if (!isOpen) return null;
 
@@ -255,19 +206,11 @@ export function SearchAddDrawer({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-bold leading-tight tracking-[-0.02em] text-[var(--text)]">
-                  {isGaming ? "Add Game" : "Add to Bucklist"}
+                  Add to Bucklist
                 </h2>
-                {isGaming && (
-                  <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full text-[10px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-text)]">
-                    <Gamepad2 className="w-3 h-3" />
-                    Gaming
-                  </span>
-                )}
               </div>
               <p className="text-xs text-[var(--text-3)] mt-0.5">
-                {isGaming
-                  ? "Search games across PC, PlayStation, Xbox, and Switch"
-                  : "Search movies, TV series, and anime"}
+                Search movies, TV series, and anime
               </p>
             </div>
 
@@ -291,11 +234,7 @@ export function SearchAddDrawer({
               id="search-drawer-input"
               type="text"
               className="w-full bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--text-3)] outline-none font-medium"
-              placeholder={
-                isGaming
-                  ? "Elden Ring, Witcher 3, Cyberpunk..."
-                  : "Oppenheimer, Breaking Bad, Dune..."
-              }
+              placeholder="Oppenheimer, Breaking Bad, Dune..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -322,61 +261,32 @@ export function SearchAddDrawer({
 
           {/* Unified Capsule Category Chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
-            {isGaming
-              ? (
-                  [
-                    { id: "all", label: "All", icon: null },
-                    { id: "top", label: "Top Rated", icon: Trophy },
-                    { id: "rpg", label: "RPG", icon: Shield },
-                    { id: "action", label: "Action", icon: Swords },
-                    { id: "indie", label: "Indie", icon: Sparkles },
-                    { id: "strategy", label: "Strategy", icon: Layers },
-                  ] as const
-                ).map((cat) => {
-                  const Icon = cat.icon;
-                  const active = activeCategory === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setActiveCategory(cat.id)}
-                      className={`inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
-                        active
-                          ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_10px_var(--brand-shadow)]"
-                          : "bg-[var(--surface)]/85 text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
-                      }`}
-                    >
-                      {Icon && <Icon className="w-3 h-3" />}
-                      <span>{cat.label}</span>
-                    </button>
-                  );
-                })
-              : (
-                  [
-                    { id: "all", label: "All", icon: null },
-                    { id: "movie", label: "Movies", icon: Film },
-                    { id: "tv", label: "Series", icon: Tv },
-                    { id: "anime", label: "Anime", icon: Sparkles },
-                  ] as const
-                ).map((cat) => {
-                  const Icon = cat.icon;
-                  const active = activeCategory === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setActiveCategory(cat.id)}
-                      className={`inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
-                        active
-                          ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_10px_var(--brand-shadow)]"
-                          : "bg-[var(--surface)]/85 text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
-                      }`}
-                    >
-                      {Icon && <Icon className="w-3 h-3" />}
-                      <span>{cat.label}</span>
-                    </button>
-                  );
-                })}
+            {(
+              [
+                { id: "all", label: "All", icon: null },
+                { id: "movie", label: "Movies", icon: Film },
+                { id: "tv", label: "Series", icon: Tv },
+                { id: "anime", label: "Anime", icon: Sparkles },
+              ] as const
+            ).map((cat) => {
+              const Icon = cat.icon;
+              const active = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
+                    active
+                      ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_2px_10px_var(--brand-shadow)]"
+                      : "bg-[var(--surface)]/85 text-[var(--text-2)] hover:text-[var(--text)] shadow-[var(--shadow-xs)]"
+                  }`}
+                >
+                  {Icon && <Icon className="w-3 h-3" />}
+                  <span>{cat.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -392,19 +302,7 @@ export function SearchAddDrawer({
               <>
                 <Flame className="w-3.5 h-3.5 text-[var(--brand)] fill-[var(--brand)]" />
                 <span>
-                  {isGaming
-                    ? activeCategory === "top"
-                      ? "Highest Metascore"
-                      : activeCategory === "rpg"
-                      ? "Top RPGs"
-                      : activeCategory === "action"
-                      ? "Popular Action"
-                      : activeCategory === "indie"
-                      ? "Acclaimed Indie"
-                      : activeCategory === "strategy"
-                      ? "Top Strategy"
-                      : "Trending Games"
-                    : activeCategory === "anime"
+                  {activeCategory === "anime"
                     ? "Popular Anime"
                     : activeCategory === "movie"
                     ? "Trending Movies"
@@ -416,7 +314,7 @@ export function SearchAddDrawer({
             )}
           </span>
           <span className="text-[11px] font-medium text-[var(--text-3)]">
-            {isGaming ? "RAWG" : "TMDB"}
+            TMDB
           </span>
         </div>
 
@@ -428,7 +326,7 @@ export function SearchAddDrawer({
           {fetchError ? (
             <div className="py-16 flex flex-col items-center justify-center text-center px-4">
               <div className="w-12 h-12 rounded-2xl bg-[var(--surface)] shadow-[var(--shadow-xs)] flex items-center justify-center mb-3 text-[var(--brand-text)]">
-                {isGaming ? <Gamepad2 className="w-6 h-6" /> : <Film className="w-6 h-6" />}
+                <Film className="w-6 h-6" />
               </div>
               <h4 className="text-sm font-semibold mb-1 text-[var(--text)]">
                 Unable to load results
@@ -456,7 +354,7 @@ export function SearchAddDrawer({
             <div className="py-16 flex flex-col items-center justify-center text-center">
               <Loader2 className="w-7 h-7 animate-spin mb-3 text-[var(--brand-text)]" />
               <p className="text-sm font-medium text-[var(--text-2)]">
-                {isGaming ? "Finding games..." : "Finding titles..."}
+                Finding titles...
               </p>
             </div>
           ) : filteredList.length === 0 ? (
@@ -465,7 +363,7 @@ export function SearchAddDrawer({
                 <Search className="w-5 h-5" />
               </div>
               <h4 className="text-sm font-semibold mb-1 text-[var(--text)]">
-                {isSearching ? `No results for "${query}"` : isGaming ? "No games found" : "No titles found"}
+                {isSearching ? `No results for "${query}"` : "No titles found"}
               </h4>
               <p className="text-xs max-w-xs mb-4 text-[var(--text-3)]">
                 Try another title or switch category.
@@ -486,8 +384,8 @@ export function SearchAddDrawer({
             </div>
           ) : (
             filteredList.map((item) => {
-              const poster = isGaming ? item.poster_path : getPosterUrl(item.poster_path);
-              const fallback = isGaming ? FALLBACK_GAME_POSTER : FALLBACK_CINEMA_POSTER;
+              const poster = getPosterUrl(item.poster_path);
+              const fallback = FALLBACK_CINEMA_POSTER;
               const isWatchlist = existingWatchlistIds.has(item.tmdb_id);
               const isWatched = existingWatchedIds.has(item.tmdb_id);
               const isTv = item.media_type === "tv";
@@ -496,7 +394,7 @@ export function SearchAddDrawer({
 
               return (
                 <div
-                  key={`${item.media_type || (isGaming ? "game" : "movie")}-${item.tmdb_id}`}
+                  key={`${item.media_type || "movie"}-${item.tmdb_id}`}
                   id={`drawer-result-${item.tmdb_id}`}
                   onClick={() => onSelectMovie?.(item)}
                   className="p-3 rounded-2xl bg-[var(--surface)] shadow-[var(--shadow-xs)] hover:bg-[var(--card-hover)] transition-all flex gap-3.5 group cursor-pointer"
@@ -525,12 +423,7 @@ export function SearchAddDrawer({
                       </h3>
 
                       <div className="flex items-center gap-1.5 mt-1.5 flex-wrap text-[11px] text-[var(--text-3)]">
-                        {isGaming ? (
-                          <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-[var(--brand-soft)] text-[var(--brand-text)] font-semibold text-[10px] leading-none">
-                            <Gamepad2 className="w-2.5 h-2.5" />
-                            <span>Game</span>
-                          </span>
-                        ) : isAnime ? (
+                        {isAnime ? (
                           <span className="inline-flex items-center gap-1 h-[20px] px-2 rounded-full bg-purple-500/[0.13] dark:bg-purple-400/[0.18] text-purple-700 dark:text-purple-200 font-semibold text-[10px] leading-none">
                             <Sparkles className="w-2.5 h-2.5" />
                             <span>Anime</span>
@@ -547,26 +440,8 @@ export function SearchAddDrawer({
                           </span>
                         )}
 
-                        {item.metacritic && (
-                          <span
-                            className={`inline-flex items-center h-[20px] px-2 rounded-full font-semibold text-[10px] tabular-nums leading-none ${
-                              item.metacritic >= 85
-                                ? "bg-emerald-500/[0.13] text-emerald-700 dark:text-emerald-200"
-                                : item.metacritic >= 75
-                                ? "bg-amber-500/[0.14] text-amber-800 dark:text-amber-200"
-                                : "bg-[var(--surface2)] text-[var(--text-2)]"
-                            }`}
-                          >
-                            {item.metacritic} Meta
-                          </span>
-                        )}
-
                         {item.release_year && (
                           <span className="font-medium tabular-nums">{item.release_year}</span>
-                        )}
-
-                        {isGaming && item.playtime_hours && (
-                          <span className="font-medium tabular-nums">~{item.playtime_hours}h</span>
                         )}
 
                         {item.genres && item.genres.length > 0 && (
@@ -618,12 +493,12 @@ export function SearchAddDrawer({
                         ) : isWatchlist ? (
                           <>
                             <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                            <span>{isGaming ? "In Backlog" : "In Watchlist"}</span>
+                            <span>In Watchlist</span>
                           </>
                         ) : (
                           <>
                             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                            <span>{isGaming ? "To Play" : "To Watch"}</span>
+                            <span>To Watch</span>
                           </>
                         )}
                       </button>
@@ -643,7 +518,7 @@ export function SearchAddDrawer({
                         }`}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span>{isWatched ? (isGaming ? "Played" : "Watched") : (isGaming ? "Mark Played" : "Mark Watched")}</span>
+                        <span>{isWatched ? "Watched" : "Mark Watched"}</span>
                       </button>
                     </div>
                   </div>

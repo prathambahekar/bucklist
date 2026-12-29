@@ -9,10 +9,9 @@ import {
   ChevronDown,
   ChevronUp,
   BarChart2,
-  Gamepad2,
   Users,
 } from "lucide-react";
-import type { WatchlistMovie, AppMode } from "../types";
+import type { WatchlistMovie } from "../types";
 import type { TvProgressMap } from "../lib/storage";
 
 interface StatsViewProps {
@@ -20,7 +19,6 @@ interface StatsViewProps {
   movies: WatchlistMovie[];
   tvProgressMap: TvProgressMap;
   onNavigateToWatchlist?: () => void;
-  appMode?: AppMode;
 }
 
 const TYPE_COLORS: Record<string, string> = {
@@ -29,22 +27,11 @@ const TYPE_COLORS: Record<string, string> = {
   Anime: "#ff2d55",
 };
 
-const PLATFORM_PALETTE = [
-  "#30d158",
-  "#007aff",
-  "#ff9500",
-  "#ff3b30",
-  "#af52de",
-  "#5ac8fa",
-];
-
 export const StatsView: React.FC<StatsViewProps> = ({
   watched,
   tvProgressMap,
   onNavigateToWatchlist,
-  appMode = "cinema",
 }) => {
-  const isGaming = appMode === "gaming";
   const [timeFilter, setTimeFilter] = useState<"all" | "year" | "month" | "week">("all");
   const [chartsExpanded, setChartsExpanded] = useState<boolean>(false);
   const [hoveredDonutIdx, setHoveredDonutIdx] = useState<number | null>(null);
@@ -95,62 +82,38 @@ export const StatsView: React.FC<StatsViewProps> = ({
     let animeCount = 0;
     let totalEpisodesLogged = 0;
     let totalEstimatedMinutes = 0;
-    let totalGameHours = 0;
-    let totalMetacriticSum = 0;
-    let metacriticCount = 0;
-    let beatenCount = 0;
-    let droppedCount = 0;
     let totalRatingSum = 0;
     let ratedCount = 0;
 
     const genreScores: Record<string, { totalRating: number; count: number }> = {};
-    const platformCounts: Record<string, number> = {};
     const ratingDist: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     const monthlyActivity: Record<string, number> = {};
 
     filteredWatched.forEach((item) => {
-      if (isGaming) {
-        if (item.play_status === "dropped") droppedCount += 1;
-        else beatenCount += 1;
+      const isAnime = isItemAnime(item);
+      const isTv = isItemTv(item);
 
-        if (typeof item.hours_played === "number" && item.hours_played > 0) {
-          totalGameHours += item.hours_played;
-        } else if (typeof item.playtime_hours === "number" && item.playtime_hours > 0) {
-          totalGameHours += item.playtime_hours;
+      if (isAnime) {
+        animeCount += 1;
+      } else if (isTv) {
+        seriesCount += 1;
+      } else {
+        movieCount += 1;
+      }
+
+      if (isTv || isAnime) {
+        const progress = tvProgressMap[item.tmdb_id];
+        const epCount = progress?.watchedEpisodes?.length || 0;
+        if (epCount > 0) {
+          totalEpisodesLogged += epCount;
+          totalEstimatedMinutes += epCount * (isAnime ? 24 : 45);
         } else {
-          totalGameHours += 20;
-        }
-
-        if (typeof item.metacritic === "number" && item.metacritic > 0) {
-          totalMetacriticSum += item.metacritic;
-          metacriticCount += 1;
+          const fallbackEpisodes = 10;
+          totalEpisodesLogged += fallbackEpisodes;
+          totalEstimatedMinutes += fallbackEpisodes * (isAnime ? 24 : 45);
         }
       } else {
-        const isAnime = isItemAnime(item);
-        const isTv = isItemTv(item);
-
-        if (isAnime) {
-          animeCount += 1;
-        } else if (isTv) {
-          seriesCount += 1;
-        } else {
-          movieCount += 1;
-        }
-
-        if (isTv || isAnime) {
-          const progress = tvProgressMap[item.tmdb_id];
-          const epCount = progress?.watchedEpisodes?.length || 0;
-          if (epCount > 0) {
-            totalEpisodesLogged += epCount;
-            totalEstimatedMinutes += epCount * (isAnime ? 24 : 45);
-          } else {
-            const fallbackEpisodes = 10;
-            totalEpisodesLogged += fallbackEpisodes;
-            totalEstimatedMinutes += fallbackEpisodes * (isAnime ? 24 : 45);
-          }
-        } else {
-          totalEstimatedMinutes += 110;
-        }
+        totalEstimatedMinutes += 110;
       }
 
       if (item.rating && item.rating > 0) {
@@ -172,28 +135,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
         }
       });
 
-      const venue = item.watched_source || "ott";
-      let venueKey = isGaming ? "PC" : "OTT";
-      if (isGaming) {
-        venueKey = item.watched_platform || (item.platforms && item.platforms[0]) || "PC";
-      } else if (venue === "theatre") {
-        venueKey = "Theatre";
-      } else if (venue === "other") {
-        venueKey = item.watched_platform || "Other";
-      } else {
-        venueKey = item.watched_platform || "OTT";
-      }
-      platformCounts[venueKey] = (platformCounts[venueKey] || 0) + 1;
-
       if (item.watched_date) {
         const monthKey = item.watched_date.slice(0, 7);
         monthlyActivity[monthKey] = (monthlyActivity[monthKey] || 0) + 1;
       }
     });
 
-    const totalHours = isGaming ? Math.round(totalGameHours) : Math.round(totalEstimatedMinutes / 60);
+    const totalHours = Math.round(totalEstimatedMinutes / 60);
     const avgRating = ratedCount > 0 ? (totalRatingSum / ratedCount).toFixed(1) : "—";
-    const avgMetacritic = metacriticCount > 0 ? Math.round(totalMetacriticSum / metacriticCount) : null;
 
     const genreArray = Object.entries(genreScores).map(([name, data]) => ({
       name,
@@ -210,20 +159,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
       .sort((a, b) => b.count - a.count)
       .slice(0, 5);
 
-    const typeDistribution = isGaming
-      ? Object.entries(platformCounts)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 5)
-          .map(([name, value], idx) => ({
-            name,
-            value,
-            color: PLATFORM_PALETTE[idx % PLATFORM_PALETTE.length],
-          }))
-      : [
-          { name: "Movies", value: movieCount, color: TYPE_COLORS.Movies },
-          { name: "TV Series", value: seriesCount, color: TYPE_COLORS["TV Series"] },
-          { name: "Anime", value: animeCount, color: TYPE_COLORS.Anime },
-        ].filter((t) => t.value > 0);
+    const typeDistribution = [
+      { name: "Movies", value: movieCount, color: TYPE_COLORS.Movies },
+      { name: "TV Series", value: seriesCount, color: TYPE_COLORS["TV Series"] },
+      { name: "Anime", value: animeCount, color: TYPE_COLORS.Anime },
+    ].filter((t) => t.value > 0);
 
     const ratingHistogram = [
       { stars: "5★", count: ratingDist[5], color: "#34c759" },
@@ -238,9 +178,6 @@ export const StatsView: React.FC<StatsViewProps> = ({
       movieCount,
       seriesCount,
       animeCount,
-      beatenCount,
-      droppedCount,
-      avgMetacritic,
       totalEpisodesLogged,
       totalHours,
       avgRating,
@@ -250,7 +187,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
       typeDistribution,
       ratingHistogram,
     };
-  }, [filteredWatched, tvProgressMap, isGaming]);
+  }, [filteredWatched, tvProgressMap]);
 
   const watchedTogetherStats = useMemo(() => {
     const friendMap = new Map<
@@ -324,12 +261,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
         </div>
         <div className="space-y-1">
           <h3 className="text-sm font-bold text-[var(--text)]">
-            {isGaming ? "No Played Games Yet" : "No Watched History Yet"}
+            No Watched History Yet
           </h3>
           <p className="text-xs leading-relaxed text-[var(--text-3)]">
-            {isGaming
-              ? "Mark games as played to unlock playtime, platform, and genre stats."
-              : "Mark movies and series as watched to unlock viewing stats."}
+            Mark movies and series as watched to unlock viewing stats.
           </p>
         </div>
         {onNavigateToWatchlist && (
@@ -338,8 +273,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
             onClick={onNavigateToWatchlist}
             className="inline-flex items-center gap-1.5 h-[36px] px-4 rounded-full font-semibold text-xs bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] shadow-[0_3px_12px_var(--brand-shadow)] transition-all cursor-pointer active:scale-[0.97]"
           >
-            {isGaming ? <Gamepad2 className="w-3.5 h-3.5" /> : <Film className="w-3.5 h-3.5" />}
-            <span>{isGaming ? "Go to Backlog" : "Go to Watchlist"}</span>
+            <Film className="w-3.5 h-3.5" />
+            <span>Go to Watchlist</span>
           </button>
         )}
       </div>
@@ -368,7 +303,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 {statsSummary.totalHours}
               </span>
               <span className="text-xs font-bold uppercase tracking-wider text-[var(--brand-text)]">
-                {isGaming ? "Hours Played" : "Hours Watched"}
+                Hours Watched
               </span>
               <span className="text-[11px] font-medium hidden sm:inline tabular-nums text-[var(--text-3)]">
                 ~{(statsSummary.totalHours / 24).toFixed(1)} days
@@ -377,30 +312,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
             <p className="text-xs mt-1.5 text-[var(--text-3)]">
               Across{" "}
               <span className="font-semibold text-[var(--text)]">
-                {statsSummary.totalWatchedCount} {isGaming ? (statsSummary.totalWatchedCount === 1 ? "game" : "games") : "titles"}
+                {statsSummary.totalWatchedCount} titles
               </span>
-              {isGaming ? (
-                <>
-                  {statsSummary.beatenCount > 0 && ` (${statsSummary.beatenCount} beaten`}
-                  {statsSummary.droppedCount > 0 && `, ${statsSummary.droppedCount} dropped`}
-                  {(statsSummary.beatenCount > 0 || statsSummary.droppedCount > 0) && ")"}
-                  {statsSummary.avgMetacritic !== null && (
-                    <>
-                      {" "}·{" "}
-                      <span className="font-semibold tabular-nums text-[var(--text)]">
-                        {statsSummary.avgMetacritic} avg Meta
-                      </span>
-                    </>
-                  )}
-                </>
-              ) : (
-                <>
-                  {statsSummary.movieCount > 0 && ` (${statsSummary.movieCount} movies`}
-                  {statsSummary.seriesCount > 0 && `, ${statsSummary.seriesCount} shows`}
-                  {statsSummary.animeCount > 0 && `, ${statsSummary.animeCount} anime`}
-                  {(statsSummary.movieCount > 0 || statsSummary.seriesCount > 0 || statsSummary.animeCount > 0) && ")"}
-                </>
-              )}
+              {statsSummary.movieCount > 0 && ` (${statsSummary.movieCount} movies`}
+              {statsSummary.seriesCount > 0 && `, ${statsSummary.seriesCount} shows`}
+              {statsSummary.animeCount > 0 && `, ${statsSummary.animeCount} anime`}
+              {(statsSummary.movieCount > 0 || statsSummary.seriesCount > 0 || statsSummary.animeCount > 0) && ")"}
               {statsSummary.avgRating !== "—" && (
                 <>
                   {" "}·{" "}
@@ -453,17 +370,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
               </div>
               <div className="min-w-0">
                 <h3 className="text-xs font-bold text-[var(--text)] leading-tight">
-                  {isGaming ? "Played Together" : "Watched Together"}
+                  Watched Together
                 </h3>
                 <p className="text-[11px] text-[var(--text-3)] mt-0.5 tabular-nums">
                   {watchedTogetherStats.total}{" "}
-                  {isGaming
-                    ? watchedTogetherStats.total === 1
-                      ? "game"
-                      : "games"
-                    : watchedTogetherStats.total === 1
-                    ? "title"
-                    : "titles"}
+                  {watchedTogetherStats.total === 1 ? "title" : "titles"}
                   {watchedTogetherStats.avgRating && (
                     <>
                       {" "}·{" "}
@@ -506,13 +417,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 tabular-nums">
                     <span className="text-[11px] sm:text-[11.5px] font-medium text-[var(--text-3)] whitespace-nowrap">
                       {friend.count}{" "}
-                      {isGaming
-                        ? friend.count === 1
-                          ? "game"
-                          : "games"
-                        : friend.count === 1
-                        ? "title"
-                        : "titles"}
+                      {friend.count === 1 ? "title" : "titles"}
                     </span>
                     {friend.avgRating && (
                       <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-text)] whitespace-nowrap">
@@ -558,13 +463,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
             <div className="rounded-3xl p-4 sm:p-5 space-y-2 bg-[var(--surface)] shadow-[var(--shadow-xs)]">
               <div className="flex items-center justify-between pb-1">
                 <div className="flex items-center gap-1.5">
-                  {isGaming ? (
-                    <Gamepad2 className="w-3.5 h-3.5" style={{ color: "var(--brand-text)" }} />
-                  ) : (
-                    <Film className="w-3.5 h-3.5" style={{ color: "var(--brand-text)" }} />
-                  )}
+                  <Film className="w-3.5 h-3.5" style={{ color: "var(--brand-text)" }} />
                   <h3 className="text-xs font-bold" style={{ color: "var(--text)" }}>
-                    {isGaming ? "By Platform" : "Movies vs. Series"}
+                    Movies vs. Series
                   </h3>
                 </div>
                 <span className="text-[10px]" style={{ color: "var(--text-3)" }}>
@@ -613,7 +514,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                           className="text-[9px] font-semibold uppercase"
                           style={{ color: "var(--text-3)" }}
                         >
-                          {isGaming ? "Games" : "Titles"}
+                          Titles
                         </span>
                       </div>
                     </div>
@@ -734,7 +635,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <Flame className="w-3.5 h-3.5 text-orange-500" />
                   <h3 className="text-xs font-bold" style={{ color: "var(--text)" }}>
-                    {isGaming ? "Most Played Genres" : "Most Watched Genres"}
+                    Most Watched Genres
                   </h3>
                 </div>
                 <span className="text-[10px]" style={{ color: "var(--text-3)" }}>

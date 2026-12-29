@@ -14,8 +14,6 @@ import {
   type PriorityLevel,
   type WatchedCategory,
   type TimelinePeriod,
-  type AppMode,
-  type GamePlayStatus,
   type TabType,
   PRIORITY_CONFIGS,
   PRIORITY_ORDER,
@@ -27,7 +25,6 @@ interface FilterDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   tab: TabType;
-  appMode?: AppMode;
   selectedPriorityFilter: PriorityLevel | "all";
   onSelectPriority: (priority: PriorityLevel | "all") => void;
   priorityCounts: {
@@ -57,15 +54,6 @@ interface FilterDrawerProps {
   allGenres: string[];
   selectedGenre: string | null;
   onSelectGenre: (genre: string | null) => void;
-  selectedPlayStatus?: GamePlayStatus | "all";
-  onSelectPlayStatus?: (status: GamePlayStatus | "all") => void;
-  playStatusCounts?: {
-    all: number;
-    backlog: number;
-    playing: number;
-    beaten: number;
-    dropped: number;
-  };
   onResetFilters: () => void;
   hasActiveFilters: boolean;
 }
@@ -74,7 +62,6 @@ export function FilterDrawer({
   isOpen,
   onClose,
   tab,
-  appMode = "cinema",
   selectedPriorityFilter,
   onSelectPriority,
   priorityCounts,
@@ -93,14 +80,10 @@ export function FilterDrawer({
   allGenres,
   selectedGenre,
   onSelectGenre,
-  selectedPlayStatus = "all",
-  onSelectPlayStatus,
-  playStatusCounts = { all: 0, backlog: 0, playing: 0, beaten: 0, dropped: 0 },
   onResetFilters,
   hasActiveFilters,
 }: FilterDrawerProps) {
   const [isPriorityOpen, setIsPriorityOpen] = useState(true);
-  const [isPlayStatusOpen, setIsPlayStatusOpen] = useState(true);
   const [isCategoryOpen, setIsCategoryOpen] = useState(true);
   const [isTimelinePeriodOpen, setIsTimelinePeriodOpen] = useState(true);
   const [isSortOpen, setIsSortOpen] = useState(true);
@@ -240,7 +223,7 @@ export function FilterDrawer({
                     const cfg = PRIORITY_CONFIGS[lvl];
                     const count = priorityCounts[lvl];
                     const isSelected = selectedPriorityFilter === lvl;
-                    const dynamicLabel = getPriorityLabel(lvl, appMode);
+                    const dynamicLabel = getPriorityLabel(lvl);
 
                     return (
                       <button
@@ -264,59 +247,8 @@ export function FilterDrawer({
             </div>
           )}
 
-          {/* Gaming Mode: Play Status Filter */}
-          {appMode === "gaming" && onSelectPlayStatus && (tab === "towatch" || tab === "watched") && (
-            <div id="drawer-play-status-group" className="space-y-2.5">
-              <button
-                type="button"
-                id="toggle-play-status-collapse-btn"
-                onClick={() => setIsPlayStatusOpen(!isPlayStatusOpen)}
-                className="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
-                style={{ color: "var(--text-3)" }}
-              >
-                <span>Play Status</span>
-                {isPlayStatusOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
-
-              {isPlayStatusOpen && (
-                <div className="flex flex-wrap gap-2 animate-in fade-in duration-150">
-                  {(tab === "towatch"
-                    ? ([
-                        { id: "all", label: "All", count: playStatusCounts.all },
-                        { id: "backlog", label: "Backlog", count: playStatusCounts.backlog },
-                        { id: "playing", label: "Playing", count: playStatusCounts.playing },
-                        { id: "dropped", label: "Dropped", count: playStatusCounts.dropped },
-                      ] as const)
-                    : ([
-                        { id: "all", label: "All" },
-                        { id: "beaten", label: "Beaten" },
-                        { id: "dropped", label: "Dropped" },
-                      ] as const)
-                  ).map((st) => {
-                    const active = selectedPlayStatus === st.id;
-                    return (
-                      <button
-                        key={st.id}
-                        type="button"
-                        id={`drawer-play-status-${st.id}`}
-                        onClick={() => onSelectPlayStatus(st.id)}
-                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-all cursor-pointer active:scale-95"
-                        style={active ? brandActiveStyle : chipIdleStyle}
-                      >
-                        <span>{st.label}</span>
-                        {"count" in st && (
-                          <span className="text-[11px] opacity-65 tabular-nums">{st.count}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Watched Tab: Media Type (Cinema Mode Only) */}
-          {appMode !== "gaming" && tab === "watched" && onSelectWatchedCategory && (
+          {/* Watched Tab: Media Type */}
+          {tab === "watched" && onSelectWatchedCategory && (
             <div id="drawer-watched-category-group" className="space-y-2.5">
               <button
                 type="button"
@@ -479,7 +411,7 @@ export function FilterDrawer({
                   className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase cursor-pointer"
                   style={{ color: "var(--text-3)" }}
                 >
-                  <span>{appMode === "gaming" ? "Platform" : "Streaming"}</span>
+                  <span>Streaming</span>
                   {isPlatformOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
 

@@ -8,7 +8,7 @@ import {
   ChevronDown,
   ChevronsUpDown,
 } from "lucide-react";
-import type { WatchlistMovie, TimelinePeriod, AppMode } from "../types";
+import type { WatchlistMovie, TimelinePeriod } from "../types";
 import type { TvProgressMap } from "../lib/storage";
 import { getPosterUrl } from "../lib/api";
 import { DatePickerPopover } from "./DatePickerPopover";
@@ -38,7 +38,6 @@ interface WatchedTimelineViewProps {
   onUpdateWatchedDate: (item: WatchlistMovie, newDate: string) => void;
   onOpenTvDrawer: (item: WatchlistMovie) => void;
   tvProgressMap: TvProgressMap;
-  appMode?: AppMode;
 }
 
 interface TimelineGroup {
@@ -94,9 +93,7 @@ export function WatchedTimelineView({
   onUpdateWatchedDate,
   onOpenTvDrawer,
   tvProgressMap,
-  appMode = "cinema",
 }: WatchedTimelineViewProps) {
-  const isGaming = appMode === "gaming";
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
@@ -233,12 +230,10 @@ export function WatchedTimelineView({
           <CalendarDays className="w-6 h-6" />
         </div>
         <h3 className="text-sm font-semibold mb-1" style={{ color: "var(--text)" }}>
-          {isGaming ? "No games in timeline" : "No titles in timeline"}
+          No titles in timeline
         </h3>
         <p className="text-xs max-w-xs" style={{ color: "var(--text-3)" }}>
-          {isGaming
-            ? "Mark games as played with their date to see your chronological play history."
-            : "Mark movies and series as watched with their date to see your chronological watch history."}
+          Mark movies and series as watched with their date to see your chronological watch history.
         </p>
       </div>
     );
@@ -410,14 +405,11 @@ export function WatchedTimelineView({
                     const itemDateStr = getItemDateString(item);
 
                     const watchedPlat = item.watched_platform || (item.platforms || [])[0];
-                    const typeLabel =
-                      isGaming || item.media_type === "game"
-                        ? "Game"
-                        : isAnime
-                        ? "Anime"
-                        : isTv
-                        ? "Series"
-                        : "Movie";
+                    const typeLabel = isAnime
+                      ? "Anime"
+                      : isTv
+                      ? "Series"
+                      : "Movie";
 
                     return (
                       <div
@@ -493,20 +485,6 @@ export function WatchedTimelineView({
                                   </span>
                                 </>
                               )}
-                              {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
-                                <>
-                                  <span aria-hidden="true" className="opacity-50">·</span>
-                                  <span className="tabular-nums shrink-0">{item.hours_played}h</span>
-                                </>
-                              )}
-                              {(isGaming || item.media_type === "game") && item.play_status === "dropped" && (
-                                <>
-                                  <span aria-hidden="true" className="opacity-50">·</span>
-                                  <span className="font-medium text-rose-600 dark:text-rose-400 shrink-0">
-                                    Dropped
-                                  </span>
-                                </>
-                              )}
                             </div>
                           </div>
 
@@ -519,7 +497,6 @@ export function WatchedTimelineView({
                                 value={item.watched_date || itemDateStr}
                                 onChange={(newDate) => onUpdateWatchedDate(item, newDate)}
                                 compact={true}
-                                appMode={appMode}
                               />
 
                               {item.watched_with_name && (
@@ -652,14 +629,11 @@ export function WatchedTimelineView({
                     const itemDateStr = getItemDateString(item);
                     const firstOtt = item.watched_platform || (item.platforms || [])[0];
 
-                    const typeLabel =
-                      isGaming || item.media_type === "game"
-                        ? "Game"
-                        : isAnime
-                        ? "Anime"
-                        : isTv
-                        ? "Series"
-                        : "Movie";
+                    const typeLabel = isAnime
+                      ? "Anime"
+                      : isTv
+                      ? "Series"
+                      : "Movie";
 
                     return (
                       <div
@@ -735,12 +709,6 @@ export function WatchedTimelineView({
                                   </span>
                                 </>
                               )}
-                              {(isGaming || item.media_type === "game") && typeof item.hours_played === "number" && item.hours_played > 0 && (
-                                <>
-                                  <span aria-hidden="true" className="opacity-50">·</span>
-                                  <span className="tabular-nums shrink-0">{item.hours_played}h</span>
-                                </>
-                              )}
                             </div>
                           </div>
 
@@ -753,7 +721,6 @@ export function WatchedTimelineView({
                                 value={item.watched_date || itemDateStr}
                                 onChange={(newDate) => onUpdateWatchedDate(item, newDate)}
                                 compact={true}
-                                appMode={appMode}
                               />
 
                               {item.watched_with_name && (

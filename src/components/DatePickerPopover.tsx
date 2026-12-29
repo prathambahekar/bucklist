@@ -1,13 +1,11 @@
 import React, { useRef } from "react";
 import { Calendar as CalendarIcon, ChevronDown } from "lucide-react";
-import type { AppMode } from "../types";
 
 interface DatePickerPopoverProps {
   value: string;
   onChange: (val: string) => void;
   maxDate?: string;
   compact?: boolean;
-  appMode?: AppMode;
   verb?: string;
 }
 
@@ -57,11 +55,10 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
   onChange,
   maxDate = getTodayString(),
   compact = false,
-  appMode = "cinema",
   verb,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
-  const actionVerb = verb || (appMode === "gaming" ? "Played" : "Watched");
+  const actionVerb = verb || "Watched";
 
   const todayStr = getTodayString();
   const yesterdayStr = getYesterdayString();

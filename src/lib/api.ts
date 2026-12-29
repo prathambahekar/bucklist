@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import type { SearchResult } from "../types";
 
 export const POPULAR_OTT_RULES: Array<{ match: string; name: string }> = [
@@ -143,12 +144,67 @@ const tvDetailsCache = new SimpleLRU<number, any>(100, 20);
 const seasonEpisodesCache = new SimpleLRU<string, any>(150, 20);
 let cachedGenreMap: Map<number, string> | null = null;
 
-// Safe fetch with retry on 429 or transient error
-async function fetchWithRetry(url: string, retries = 2, delayMs = 300): Promise<Response> {
+const FETCH_TIMEOUT_MS = 8000;
+const TMDB_API_ORIGIN = "https://api.themoviedb.org/3/";
+let tmdbProxyState: "unknown" | "available" | "unavailable" = "unknown";
+
+function isWebProxyHost(): boolean {
+  if (typeof window === "undefined" || Capacitor.isNativePlatform()) return false;
+  if (tmdbProxyState === "available") return true;
+  if (tmdbProxyState === "unavailable") return false;
+  const host = window.location.hostname;
+  return (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host.endsWith(".run.app")
+  );
+}
+
+function toProxyTmdbUrl(url: string): string | null {
+  if (!url.startsWith(TMDB_API_ORIGIN)) return null;
+  return `/api/tmdb/${url.slice(TMDB_API_ORIGIN.length)}`;
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url);
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Safe fetch with timeout, server-proxy bypass (for ISP-blocked mobile networks), and retry
+async function fetchWithRetry(url: string, retries = 2, delayMs = 300): Promise<Response> {
+  const canTryProxy =
+    typeof window !== "undefined" &&
+    !Capacitor.isNativePlatform() &&
+    tmdbProxyState !== "unavailable";
+  const proxyUrl = canTryProxy ? toProxyTmdbUrl(url) : null;
+
+  if (proxyUrl) {
+    try {
+      const proxyRes = await fetchWithTimeout(proxyUrl, FETCH_TIMEOUT_MS);
+      const contentType = proxyRes.headers.get("content-type") || "";
+      if (proxyRes.status !== 404 && !contentType.includes("text/html")) {
+        tmdbProxyState = "available";
+        if (proxyRes.status === 429 && retries > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          return fetchWithRetry(url, retries - 1, delayMs * 2);
+        }
+        return proxyRes;
+      }
+      // Static host without Express backend (e.g., Vercel rewrite returning HTML)
+      tmdbProxyState = "unavailable";
+    } catch {
+      // Proxy request failed or timed out — fall through to direct request
+    }
+  }
+
+  try {
+    const res = await fetchWithTimeout(url, FETCH_TIMEOUT_MS);
     if (res.status === 429 && retries > 0) {
-      // TMDB rate limit - wait and retry
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       return fetchWithRetry(url, retries - 1, delayMs * 2);
     }
@@ -448,15 +504,23 @@ export const POSTER_BASE = "https://image.tmdb.org/t/p/w342";
 export const BACKDROP_BASE = "https://image.tmdb.org/t/p/w780";
 export const STILL_BASE = "https://image.tmdb.org/t/p/w300";
 
-export function getPosterUrl(posterPath?: string | null): string | null {
-  if (!posterPath) return null;
-  let cleanPath = posterPath.trim();
-  if (cleanPath.includes("https://image.tmdb.org/t/p/w342http")) {
-    cleanPath = cleanPath.replace("https://image.tmdb.org/t/p/w342", "");
+function formatTmdbImageUrl(rawPath: string | null | undefined, size: "w300" | "w342" | "w780"): string | null {
+  if (!rawPath) return null;
+  let cleanPath = rawPath.trim();
+  const base = `https://image.tmdb.org/t/p/${size}`;
+  if (cleanPath.includes(`${base}http`)) {
+    cleanPath = cleanPath.replace(base, "");
   }
-  if (cleanPath.includes("http://image.tmdb.org/t/p/w342http")) {
-    cleanPath = cleanPath.replace("http://image.tmdb.org/t/p/w342", "");
+  if (cleanPath.includes(`http://image.tmdb.org/t/p/${size}http`)) {
+    cleanPath = cleanPath.replace(`http://image.tmdb.org/t/p/${size}`, "");
   }
+
+  // If already a full TMDB image URL, extract the filename so we can proxy on blocked mobile networks
+  const tmdbImgMatch = cleanPath.match(/^https?:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\/([a-zA-Z0-9._-]+\.(?:jpg|jpeg|png|webp))$/i);
+  if (tmdbImgMatch) {
+    return isWebProxyHost() ? `/api/tmdb-img/${size}/${tmdbImgMatch[2]}` : cleanPath;
+  }
+
   if (
     cleanPath.startsWith("http://") ||
     cleanPath.startsWith("https://") ||
@@ -465,40 +529,34 @@ export function getPosterUrl(posterPath?: string | null): string | null {
   ) {
     return cleanPath;
   }
-  return `${POSTER_BASE}${cleanPath.startsWith("/") ? "" : "/"}${cleanPath}`;
+
+  const normalized = cleanPath.replace(/^\/+/, "");
+  if (isWebProxyHost() && /^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(normalized)) {
+    return `/api/tmdb-img/${size}/${normalized}`;
+  }
+  return `${base}/${normalized}`;
+}
+
+export function getPosterUrl(posterPath?: string | null): string | null {
+  return formatTmdbImageUrl(posterPath, "w342");
 }
 
 export function getBackdropUrl(backdropPath?: string | null): string | null {
-  if (!backdropPath) return null;
-  let cleanPath = backdropPath.trim();
-  if (cleanPath.includes("https://image.tmdb.org/t/p/w780http")) {
-    cleanPath = cleanPath.replace("https://image.tmdb.org/t/p/w780", "");
-  }
-  if (cleanPath.includes("http://image.tmdb.org/t/p/w780http")) {
-    cleanPath = cleanPath.replace("http://image.tmdb.org/t/p/w780", "");
-  }
-  if (
-    cleanPath.startsWith("http://") ||
-    cleanPath.startsWith("https://") ||
-    cleanPath.startsWith("data:") ||
-    cleanPath.startsWith("blob:")
-  ) {
-    return cleanPath;
-  }
-  return `${BACKDROP_BASE}${cleanPath.startsWith("/") ? "" : "/"}${cleanPath}`;
+  return formatTmdbImageUrl(backdropPath, "w780");
 }
 
 export function getStillUrl(stillPath?: string | null): string | null {
-  if (!stillPath) return null;
-  if (
-    stillPath.startsWith("http://") ||
-    stillPath.startsWith("https://") ||
-    stillPath.startsWith("data:") ||
-    stillPath.startsWith("blob:")
-  ) {
-    return stillPath;
-  }
-  return `${STILL_BASE}${stillPath.startsWith("/") ? "" : "/"}${stillPath}`;
+  return formatTmdbImageUrl(stillPath, "w300");
+}
+
+export async function fetchTmdbTitleDetails(type: "tv" | "movie", tmdbId: number) {
+  const tmdbKey = getTmdbApiKey();
+  const res = await fetchWithRetry(
+    `https://api.themoviedb.org/3/${type}/${tmdbId}?api_key=${tmdbKey}&append_to_response=credits,videos&language=en-US`,
+    1
+  );
+  if (!res.ok) return null;
+  return res.json();
 }
 
 export async function fetchTvSeriesDetails(tmdbId: number) {

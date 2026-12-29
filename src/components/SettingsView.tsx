@@ -25,13 +25,12 @@ import {
 import type { AppTheme } from "../lib/theme";
 import type { User } from "../lib/firebase";
 import type { SyncStatus } from "../lib/firebaseSync";
-import type { ImportValidationResult, AppMode } from "../types";
+import type { ImportValidationResult } from "../types";
 
 interface SettingsViewProps {
   onDataUpdated: () => void;
   theme?: AppTheme;
   onThemeChange?: (theme: AppTheme) => void;
-  appMode?: AppMode;
   user?: User | null;
   authReady?: boolean;
   syncStatus?: SyncStatus;
@@ -68,7 +67,6 @@ export function SettingsView({
   onDataUpdated,
   theme = "system",
   onThemeChange,
-  appMode = "cinema",
   user = null,
   authReady = true,
   syncStatus = "idle",
@@ -88,7 +86,6 @@ export function SettingsView({
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const isGaming = appMode === "gaming";
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -231,7 +228,7 @@ export function SettingsView({
   };
 
   const renderThemeMiniature = (id: AppTheme) => {
-    const accent = isGaming ? "#30d158" : "#f5c518";
+    const accent = "#f5c518";
 
     if (id === "light") {
       return (

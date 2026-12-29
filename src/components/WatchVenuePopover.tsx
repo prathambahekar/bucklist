@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Tv, Clapperboard, Bookmark, Check, Gamepad2 } from "lucide-react";
-import type { AppMode } from "../types";
+import { Tv, Clapperboard, Bookmark, Check } from "lucide-react";
 import { getPlatformAccentTheme } from "./OttBadge";
 
 export type WatchVenueType = "ott" | "theatre" | "other";
@@ -11,7 +10,6 @@ interface WatchVenuePopoverProps {
   moviePlatforms?: string[];
   onChange: (venue: WatchVenueType, platform: string) => void;
   compact?: boolean;
-  appMode?: AppMode;
 }
 
 const POPULAR_OTTS = [
@@ -31,36 +29,16 @@ const POPULAR_OTTS = [
   "MUBI",
 ];
 
-const POPULAR_GAMING_PLATFORMS = [
-  "PC",
-  "Steam",
-  "PlayStation 5",
-  "Xbox Series X/S",
-  "Nintendo Switch",
-  "Steam Deck",
-  "PlayStation 4",
-  "Xbox One",
-  "Xbox Game Pass",
-  "Epic Games",
-  "GOG",
-  "PlayStation Plus",
-  "iOS / Android",
-  "GeForce NOW",
-  "Emulation / Retro",
-];
-
 export const WatchVenuePopover: React.FC<WatchVenuePopoverProps> = ({
   venue = "ott",
   platform = "",
   moviePlatforms = [],
   onChange,
   compact = false,
-  appMode = "cinema",
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [customInput, setCustomInput] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
-  const isGaming = appMode === "gaming";
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -90,15 +68,6 @@ export const WatchVenuePopover: React.FC<WatchVenuePopoverProps> = ({
   };
 
   const renderButtonContent = () => {
-    if (isGaming) {
-      const label = platform && platform !== "OTT" && platform !== "Platform" ? platform : "Platform";
-      return (
-        <>
-          <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate max-w-[130px] sm:max-w-[160px]">{label}</span>
-        </>
-      );
-    }
     if (venue === "theatre") {
       return (
         <>
@@ -150,7 +119,7 @@ export const WatchVenuePopover: React.FC<WatchVenuePopoverProps> = ({
             ? `${activePlatformTheme.bg} ${activePlatformTheme.border} ${activePlatformTheme.text}`
             : "bg-[var(--surface2)] text-[var(--text)] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08]"
         }`}
-        title={isGaming ? "Select gaming platform" : "Where did you watch this?"}
+        title="Where did you watch this?"
       >
         {renderButtonContent()}
       </button>
@@ -165,72 +134,7 @@ export const WatchVenuePopover: React.FC<WatchVenuePopoverProps> = ({
             boxShadow: "var(--shadow-lg)",
           }}
         >
-          {isGaming ? (
-            <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-              <div>
-                <p
-                  className="text-[10px] uppercase font-bold tracking-wider mb-1.5 flex items-center gap-1"
-                  style={{ color: "var(--brand-text)" }}
-                >
-                  <Gamepad2 className="w-3 h-3" />
-                  <span>Platform / Storefront</span>
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {POPULAR_GAMING_PLATFORMS.map((p) => {
-                    const isSelected = platform.toLowerCase() === p.toLowerCase();
-                    const theme = getPlatformAccentTheme(p);
-                    return (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => handleSelectVenueAndPlatform("ott", p)}
-                        className={`h-[27px] px-2.5 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                          isSelected
-                            ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs"
-                            : `${theme.bg} ${theme.border} ${theme.text} hover:opacity-90`
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSelected ? "bg-current" : theme.dot}`}
-                        />
-                        <span>{p}</span>
-                        {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <form onSubmit={handleCustomSubmit} className="pt-1.5 mt-1">
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={customInput}
-                    onChange={(e) => setCustomInput(e.target.value)}
-                    placeholder="Other gaming platform..."
-                    className="flex-1 border rounded-lg px-2.5 py-1 text-xs focus:outline-none"
-                    style={{
-                      backgroundColor: "var(--surface)",
-                      borderColor: "var(--border)",
-                      color: "var(--text)",
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={!customInput.trim()}
-                    className="px-2.5 py-1 rounded-lg disabled:opacity-40 text-xs font-bold transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--brand)",
-                      color: "var(--brand-fg)",
-                    }}
-                  >
-                    Set
-                  </button>
-                </div>
-              </form>
-            </div>
-          ) : (
-            <>
+          <>
               <div
                 className="flex items-center gap-1 p-1 rounded-xl border mb-3"
                 style={{
@@ -425,8 +329,7 @@ export const WatchVenuePopover: React.FC<WatchVenuePopoverProps> = ({
                   </form>
                 </div>
               )}
-            </>
-          )}
+          </>
         </div>
       )}
     </div>
